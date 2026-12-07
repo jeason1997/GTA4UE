@@ -10,6 +10,7 @@ from collections import Counter, defaultdict
 from functools import lru_cache
 from pathlib import Path
 
+from AutoPbrAssociations import AutoPbrAssociations
 from DecodeRsc import TEXTURE_DICTIONARY, Resource, drawable, texture_entries
 from MakeGlb import write_glb
 from ReadImg import ImgArchive
@@ -256,7 +257,12 @@ def main():
     parser.add_argument("--tile-size", type=int, default=512)
     parser.add_argument("--detail", action="store_true")
     parser.add_argument("--cell", type=int, nargs=2, action="append")
+    parser.add_argument("--autopbr-associations", type=Path)
     args = parser.parse_args()
+    if args.autopbr_associations and not args.detail:
+        parser.error("--autopbr-associations requires --detail")
+    autopbr = AutoPbrAssociations(args.autopbr_associations) if args.autopbr_associations else None
+    autopbr_hash = hashlib.sha256(args.autopbr_associations.read_bytes()).hexdigest() if autopbr else None
     data = json.loads(args.world_index.read_text(encoding="utf-8"))
     args.output.mkdir(parents=True, exist_ok=True)
     sources = Sources(args.game_root, data)
@@ -279,6 +285,7 @@ def main():
             tile = previous["tile"]
             if (tile["records"] == len(placements) and tile["origin"] == list(origin)
                     and (not args.detail or tile.get("materialMaps") is True)
+                    and tile.get("autoPbrAssociationsSha256") == autopbr_hash
                     and tile.get("interiorChecksum") == interior_checksum
                     and (tile["file"] is None or (args.output / tile["file"]).is_file())):
                 report["tiles"].append(tile)
@@ -286,7 +293,7 @@ def main():
                 continue
         tile_errors = Counter()
         model, counts = cell_geometry(name, placements, origin, sources, 512 if args.detail else 256, tile_errors,
-                                      material_preview=args.detail)
+                                      material_preview=args.detail, autopbr=autopbr)
         if model["meshes"]:
             filename = name + ".glb"
             temporary = args.output / (filename + ".tmp")
@@ -298,6 +305,8 @@ def main():
                 "cell": [x, y], "records": len(placements), "coverage": dict(counts)}
         if args.detail:
             tile["materialMaps"] = True
+        if autopbr_hash:
+            tile["autoPbrAssociationsSha256"] = autopbr_hash
         if interior_checksum:
             tile["interiorChecksum"] = interior_checksum
         receipt.write_text(json.dumps({"tile": tile, "errors": tile_errors}), encoding="utf-8")

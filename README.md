@@ -6,15 +6,37 @@ GTA IV 自由城的 UE 5.8 阅览项目。全城入口为 [`Scripts/PreviewGta4W
 
 仓库保留 UE 项目配置、运行时插件和导入工具。地图、纹理、生成的 UE 关卡和构建缓存由本地游戏档案及工具生成。干净检出时，默认配置指向的 Jersey 样区关卡还未生成。
 
-准备 UE 5.8、Visual Studio 2022 的 C++ 工具链与 Windows SDK、本机的 GTA IV Complete Edition，以及安装了 `Pillow` 和 `cryptography` 的 Python。先编译插件，再用单模型预览验证本地环境。把下面的引擎路径和游戏路径换成本机安装位置。
+准备 UE 5.8、Visual Studio 2022 的 C++ 工具链与 Windows SDK、本机的 GTA IV Complete Edition，以及 Python。先编译插件，再用单模型预览验证本地环境。下面的路径应分别指向包含 `Engine` 的引擎目录，以及包含 `GTAIV.exe`、`pc` 和 `common` 的游戏目录。
 
 ```powershell
 $engine = 'F:/Epic Games/UE_5.8'
 $game = 'D:/SteamLibrary/steamapps/common/Grand Theft Auto IV/GTAIV'
 $project = (Resolve-Path GTA4UE.uproject).Path
+python -m pip install Pillow cryptography
 & "$engine/Engine/Build/BatchFiles/Build.bat" UnrealEditor Win64 Development "-Project=$project" -BuildPlugin=Gta4RuntimeViewer -NoHotReload
+$env:UE_GTA4_GAME_ROOT = $game
 & Scripts/PreviewGta4.ps1 -EngineRoot $engine -GameRoot $game
 ```
+
+验证通过后，也可生成原版地图的远景概览。
+
+```powershell
+& Scripts/PreviewGta4World.ps1 -EngineRoot $engine -GameRoot $game -Stage Overview
+```
+
+上面两条预览命令分别生成单模型和全图远景。运行时 **JerseyStreamingPilot** 还需要准备好的 Jersey 近景缓存并重新导出关卡，见下文。仓库目前没有把这一步从空目录自动跑完的入口。
+
+### 可选的 AutoPBR
+
+默认导入使用原版底色、可用的原版法线，以及由原版高光贴图估算的粗糙度。AutoPBR 是可选的近景材质匹配。它读取用户自行取得的版本 1 `associations.json`，用原版贴图名、尺寸和 shader 查找对应的粗糙度通道。匹配唯一时，导入器从**本机 GTA IV 的原版贴图**取该通道。没有匹配或匹配有歧义时，继续使用默认换算。
+
+用 `-AutoPbrAssociations` 传入外部关联表的 JSON 文件路径。该参数适用于 `-Stage Detail` 和 `-Stage Both`。例如，以下命令仅在已有远景缓存的目录中转换并导入近景。
+
+```powershell
+& Scripts/PreviewGta4World.ps1 -EngineRoot $engine -GameRoot $game -Stage Detail -AutoPbrAssociations 'D:/Assets/AutoPBR/associations.json'
+```
+
+普通导入只需要原版 GTA IV。关联表、AutoPBR 贴图包、Unity 项目和 RTX Remix 都留在各自的本地安装或来源中。
 
 ## 开发用清单样例
 

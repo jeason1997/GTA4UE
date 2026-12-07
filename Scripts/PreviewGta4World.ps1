@@ -2,10 +2,18 @@ param(
     [string]$GameRoot = 'D:/SteamLibrary/steamapps/common/Grand Theft Auto IV/GTAIV',
     [string]$EngineRoot = 'F:/Epic Games/UE_5.8',
     [string]$WorldRoot = 'Saved/Gta4WorldV3',
+    [string]$AutoPbrAssociations,
     [ValidateSet('Overview','Detail','Both','Render')]
     [string]$Stage = 'Both'
 )
 $ErrorActionPreference = 'Stop'
+$detailOptions = @('--detail')
+if ($AutoPbrAssociations) {
+    if ($Stage -notin 'Both','Detail') {
+        throw '-AutoPbrAssociations requires -Stage Both or -Stage Detail.'
+    }
+    $detailOptions += @('--autopbr-associations', (Resolve-Path -LiteralPath $AutoPbrAssociations).Path)
+}
 $project = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $sourceIndex = Join-Path $project 'Saved/Gta4Source/WorldIndex.json'
 $world = if ([IO.Path]::IsPathRooted($WorldRoot)) { $WorldRoot } else { Join-Path $project $WorldRoot }
@@ -25,7 +33,7 @@ try {
             if ($LASTEXITCODE -ne 0) { throw 'Overview tile conversion failed' }
         }
         if ($Stage -ne 'Overview') {
-            python (Join-Path $gtaScripts 'BuildWorldTiles.py') $GameRoot $sourceIndex (Join-Path $world 'detail') --detail
+            python (Join-Path $gtaScripts 'BuildWorldTiles.py') $GameRoot $sourceIndex (Join-Path $world 'detail') @detailOptions
             if ($LASTEXITCODE -ne 0) { throw 'Detail tile conversion failed' }
         }
     }
