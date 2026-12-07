@@ -1,0 +1,91 @@
+# GTA4UE
+
+GTA IV 自由城的 UE 5.8 阅览项目。全城入口为 [`Scripts/PreviewGta4World.ps1`](Scripts/PreviewGta4World.ps1)，直接读取本机原版游戏档案。查看[自由城阅览器](#自由城阅览器)可了解后台导入、离屏截图和自由视角操作。
+
+## 从源码开始
+
+仓库保留 UE 项目配置、运行时插件和导入工具。地图、纹理、生成的 UE 关卡和构建缓存由本地游戏档案及工具生成。干净检出时，默认配置指向的 Jersey 样区关卡还未生成。
+
+准备 UE 5.8、Visual Studio 2022 的 C++ 工具链与 Windows SDK、本机的 GTA IV Complete Edition，以及安装了 `Pillow` 和 `cryptography` 的 Python。先编译插件，再用单模型预览验证本地环境。把下面的引擎路径和游戏路径换成本机安装位置。
+
+```powershell
+$engine = 'F:/Epic Games/UE_5.8'
+$game = 'D:/SteamLibrary/steamapps/common/Grand Theft Auto IV/GTAIV'
+$project = (Resolve-Path GTA4UE.uproject).Path
+& "$engine/Engine/Build/BatchFiles/Build.bat" UnrealEditor Win64 Development "-Project=$project" -BuildPlugin=Gta4RuntimeViewer -NoHotReload
+& Scripts/PreviewGta4.ps1 -EngineRoot $engine -GameRoot $game
+```
+
+## 开发用清单样例
+
+在项目根目录执行：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/ImportMap.ps1
+```
+
+用参数 `-EngineRoot` 指定其他 UE 5.8 安装路径，用 `-Manifest` 指定清单。脚本以隐藏窗口启动 UnrealEditor-Cmd，启用离屏渲染。截图输出到 `Saved/MapPreview/MapPreview.png`，每次运行的日志路径会显示在命令行。着色器缓存和临时目录位于项目目录内。
+
+## 清单格式
+
+`Maps/TestMap.json` 是一份完整示例。版本为 1，坐标类型为 `ue_cm`。位置为 UE 的 X、Y、Z，单位为厘米。旋转数组顺序为 Pitch、Yaw、Roll，单位为度。缩放为三个正数。每个实例有唯一 ID 和已存在 UE 静态网格的资产路径，另可指定线性 RGB 颜色覆盖第一个材质槽。相机由位置和目标位置定义。
+
+生成的关卡为 `/Game/Maps/ImportedMap`。重复导入会替换标记为 `ManifestImport` 的 Actor。当前输入从 UE 静态网格引用开始，源文件转换由上游工具提供。
+
+
+## GTA IV 原版美术预览
+
+在项目根目录运行以下命令。需要本地 GTA IV Complete Edition、UE 5.8，以及安装了 Pillow 和 cryptography 的 Python。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/PreviewGta4.ps1
+```
+
+入口从 Steam 游戏安装目录的 IMG 读取 WDR 和 WTD，解码最高可用 LOD 的静态网格、UV 和基础色贴图。临时 GLB 交给 UE Interchange，UE 保存静态网格、材质实例、贴图和预览关卡。可用 `-GameRoot`、`-Archive`、`-Model` 和 `-Dictionaries` 指定源资源。默认样例取自 `pc/data/maps/manhat/manhat08.img`，模型是 `dinerbit_mh8.wdr`，贴图字典是 `mh8_14.wtd`。
+
+单模型预览关卡为 `/Game/Maps/Gta4AssetPreview`，导入资产在 `/Game/Gta4Source`。离屏截图位于 `Saved/Gta4Source/MapPreview.png`。预览材质用原始基础色贴图和统一粗糙度，当前流程覆盖单个静态 WDR、显式指定的贴图字典以及编辑器展示。
+
+## 自由城阅览器
+
+`Scripts/PreviewGta4World.ps1` 从本机原版安装读取全图。IMG 目录索引包含 WDR、WDD 和 WFT，IDE 提供模型定义、包围球和贴图字典继承，WPL 提供位置、存储四元数和 LOD 索引。库在源坐标中应用 WFT 子部件骨骼和 WPL 摆放，再转换为 UE 厘米坐标。LOD 关系使用候选父组、模型名称与原始包围球交叉验证。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File Scripts/PreviewGta4World.ps1
+```
+
+贴花修正版的生成物位于 `Saved/Gta4WorldV3`，UE 网格、材质和贴图缓存位于 `/Game/Gta4World`。全图和街区截图包括 `WorldOverview.png`、`ManhattanStreet.png`、`EastStreet.png` 和 `JerseyStreet.png`。每块记录已摆放、模型缺失、有贴图和无贴图分段的数量。已转换过地图时，可使用 `-Stage Render` 继续导入剩余区块并执行后台验收。`TraversalAudit.json` 保存三地在 UE 中的装载、LOD 切换和卸载检查结果。阅览器在修正版生成飞行报告后自动使用修正版，准备期间可浏览上一轮已导入的地图。
+
+在 UE 的 Tools 菜单中选择 Open GTA IV World Viewer 会打开临时阅览关卡。阅览器只加载后台已准备完成的 UE 资源，尚未导入的细节区块继续显示概览网格。也可以在干净的 UE 关卡中通过 Python 控制台启动：
+
+```python
+import sys
+sys.path.insert(0, r"F:/GTA4MAP/GTA4UE/Scripts/Gta4")
+import WorldViewer
+WorldViewer.start()
+```
+
+用编辑器透视视口的飞行控制移动。阅览器按水平距离装载和卸载区块，在近处使用细节网格，远处使用原版 LOD 关系筛选出的低细节网格。WFT 子部件按静态初始姿态呈现。水面的形状来自原版 `water.dat`，材质使用 UE 预览色。当前材质覆盖基础色与植被透明裁切，地表多层混合、法线、镜面和夜间发光仍需适配。
+
+运行 `python Scripts/Gta4/AuditWorld.py --world-root Saved/Gta4WorldV3` 可核对原版摆放、已转换区块、UE 网格包落盘、缺失模型和透明贴图数量。实际渲染以后台截图和流送日志为准。
+
+
+### 游戏内图形设置
+
+游戏模式默认进入 `JerseyStreamingPilot`。在编辑器里也可通过 **Tools → Open GTA IV Jersey Streaming Pilot** 打开关卡，再点 **Play**。进入游戏后按 **Esc** 打开设置。显示、画质、渲染和特效分为四页。选项先进入待应用状态，点 **Apply** 才会应用并写入本地 `Saved/Config/Gta4RuntimeGraphics.ini`。分辨率或窗口模式改变后，运行时会先预览 15 秒，点 **Keep** 才保存；选择 **Revert** 或超时会恢复原显示设置。**Defaults** 将默认值载入待应用状态。**Back** 返回地图。硬件光追需要 GPU 和 UE 启动配置支持。 **Environment** 页可从原版 `timecyc.dat` 的天气档位选择光照，并设置整点时间。选择 Fixed daylight 可恢复试验关卡的固定日光。当前雨天和雷暴档调整环境光与雾。
+
+### 编辑器视口图形设置
+
+在编辑器的 **Tools → GTA IV Graphics** 选择总体画质，或单独调整渲染模式、阴影、AO、反射、分辨率比例、抗锯齿、可视距离、纹理、特效、全局光照、后处理、Bloom、镜头光晕、动态模糊、景深、体积雾、VSync 和帧率上限。路径追踪还提供采样数和降噪开关。
+
+选择后立即保存到项目的 `Saved/Config/Gta4Graphics.json`。重新打开阅览器时会加载这份文件。菜单会标注当前保存的选项，**Restore Defaults** 会恢复默认值。硬件 Lumen、光追阴影和路径追踪需要在 UE 启动时具备光追支持。当前进程缺少支持时会提示重启并保留选择。编辑器版的分辨率比例作用于视口渲染，窗口尺寸由编辑器管理。
+
+
+### Jersey 运行时试验关卡
+
+`/Game/Maps/JerseyViewerPilot` 是供 PIE 和运行时图形菜单联调用的本地试验关卡。它由港区试验缓存生成，包含街道出生点和已修复的近景网格。重建命令如下：
+
+```powershell
+& Scripts/ImportMap.ps1 -WorldRoot Saved/Gta4JerseyMaterialPilot -WorldView jerseylevel -WorldCachedOnly -WorldRenderMode lumenhardware
+```
+
+固定区块试验关卡保存在 `Content/Maps/JerseyViewerPilot.umap`。运行时动态试验关卡是 `Content/Maps/JerseyStreamingPilot.umap`，由相同命令将 `-WorldView jerseylevel` 改为 `-WorldView jerseystream` 生成。运行时关卡使用原始 LOD 关系约束道路区块的交接，并在远离时卸载。全城动态导入等待试验区验收。

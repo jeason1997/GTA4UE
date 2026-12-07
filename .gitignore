@@ -1,0 +1,24 @@
+/DerivedDataCache/
+/Intermediate/
+/Saved/
+/Binaries/
+/Builds/
+**/Binaries/
+**/Intermediate/
+**/DerivedDataCache/
+**/Saved/
+/.vs/
+/.idea/
+/.vscode/
+__pycache__/
+*.py[cod]
+*.sln
+*.suo
+*.user
+*.pdb
+*.opendb
+*.VC.db
+
+# Imported GTA IV data and locally generated Unreal assets.
+/Content/*
+!/Content/Python/
