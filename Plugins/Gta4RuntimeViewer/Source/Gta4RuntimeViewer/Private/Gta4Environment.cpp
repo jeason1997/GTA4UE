@@ -87,7 +87,7 @@ void AGta4Environment::UpdateRain(float DeltaSeconds)
     RainStreaks->BatchUpdateInstancesTransforms(0, RainTransforms, false, true, true);
 }
 
-void AGta4Environment::ApplyTimecycle(int32 Weather, int32 Hour)
+void AGta4Environment::ApplyTimecycle(int32 Weather, float Hour, float FogScale)
 {
     if (!Sun || !Sky || !Fog || !Atmosphere)
     {
@@ -99,7 +99,8 @@ void AGta4Environment::ApplyTimecycle(int32 Weather, int32 Hour)
     {
         InitialRotation = Sun->GetActorRotation();
         InitialSunIntensity = SunLight->Intensity;
-        InitialFillIntensity = FillLight ? FillLight->Intensity : 0;
+        // The preview fill has no shadows and can wash out indirect contact shading.
+        InitialFillIntensity = FillLight ? FillLight->Intensity * 0.35f : 0;
         InitialSunColor = SunLight->GetLightColor();
         InitialSkyIntensity = Sky->Intensity;
         InitialSkyColor = Sky->GetLightColor();
@@ -110,8 +111,16 @@ void AGta4Environment::ApplyTimecycle(int32 Weather, int32 Hour)
         bCapturedInitial = true;
     }
 
-    SetRainWeather(Weather);
+    if (RainWeather != Weather)
+    {
+        SetRainWeather(Weather);
+        RainWeather = Weather;
+    }
     const float CloudCover = Weather == 5 || Weather == 8 ? 1.f : Weather == 6 ? 0.84f : 0.f;
+    // The imported map uses fixed exposure and single-digit sun intensity.
+    // Compensate the visible clear atmosphere without increasing direct lighting on the map.
+    Atmosphere->SetSkyLuminanceFactor(FMath::Lerp(
+        FLinearColor(5.0f, 7.5f, 10.0f), FLinearColor::White, CloudCover));
     if (RainCloud)
     {
         RainCloud->SetVisibility(CloudCover > 0.f);
@@ -133,23 +142,23 @@ void AGta4Environment::ApplyTimecycle(int32 Weather, int32 Hour)
         SunLight->SetLightColor(InitialSunColor, false);
         Sky->SetIntensity(InitialSkyIntensity);
         Sky->SetLightColor(InitialSkyColor);
-        Fog->SetFogDensity(InitialFogDensity);
+        Fog->SetFogDensity(InitialFogDensity * FogScale);
         Fog->SetFogInscatteringColor(InitialFogColor);
         return;
     }
 
     const FGta4TimecycleKey* Earlier = nullptr;
     const FGta4TimecycleKey* Later = nullptr;
-    int32 Back = 24;
-    int32 Forward = 24;
+    float Back = 24.f;
+    float Forward = 24.f;
     for (const FGta4TimecycleKey& Key : Keyframes)
     {
         if (Key.Weather != Weather)
         {
             continue;
         }
-        const int32 ToEarlier = (Hour + 24 - Key.Hour) % 24;
-        const int32 ToLater = (Key.Hour + 24 - Hour) % 24;
+        const float ToEarlier = FMath::Fmod(Hour + 24.f - Key.Hour, 24.f);
+        const float ToLater = FMath::Fmod(Key.Hour + 24.f - Hour, 24.f);
         if (ToEarlier < Back)
         {
             Earlier = &Key;
@@ -165,7 +174,7 @@ void AGta4Environment::ApplyTimecycle(int32 Weather, int32 Hour)
     {
         return;
     }
-    const float Blend = Back + Forward == 0 ? 0.0f : float(Back) / (Back + Forward);
+    const float Blend = Back + Forward == 0.f ? 0.f : Back / (Back + Forward);
     const FLinearColor Ambient = FMath::Lerp(Earlier->Ambient, Later->Ambient, Blend);
     const FLinearColor Direct = FMath::Lerp(Earlier->SunColor, Later->SunColor, Blend);
     const FLinearColor Horizon = FMath::Lerp(Earlier->Horizon, Later->Horizon, Blend);
@@ -190,8 +199,8 @@ void AGta4Environment::ApplyTimecycle(int32 Weather, int32 Hour)
     const float OriginalSky = FMath::Lerp(0.24f, 1.f, Daylight) * (0.55f + Ambient.GetLuminance());
     const float OvercastSky = FMath::Lerp(0.14f, 1.35f, Daylight);
     Sky->SetIntensity(InitialSkyIntensity * FMath::Lerp(OriginalSky, OvercastSky, CloudCover));
-    Fog->SetFogDensity(InitialFogDensity * (1.f + 12.f * Haze) * (Weather == 7 ? 2.6f : 1.f));
+    Fog->SetFogDensity(InitialFogDensity * (1.f + 12.f * Haze) * (Weather == 7 ? 2.6f : 1.f) * FogScale);
     Fog->SetFogInscatteringColor(Horizon * FMath::Lerp(0.11f, 0.45f, Daylight));
-    UE_LOG(LogTemp, Display, TEXT("GTA4 environment weather=%d, hour=%d, sun=%.3f, fill=%.3f, sky=%.3f, fog=%.4f"),
+    UE_LOG(LogTemp, Verbose, TEXT("GTA4 environment weather=%d, hour=%.2f, sun=%.3f, fill=%.3f, sky=%.3f, fog=%.4f"),
         Weather, Hour, SunLight->Intensity, FillLight ? FillLight->Intensity : 0.0f, Sky->Intensity, Fog->FogDensity);
 }

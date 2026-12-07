@@ -4,6 +4,7 @@
 #include "Gta4GameViewport.generated.h"
 
 class FGta4GraphicsState;
+class UCanvas;
 class SWidget;
 
 UCLASS()
@@ -15,7 +16,8 @@ public:
     void Init(FWorldContext& Context, UGameInstance* OwningGameInstance, bool bCreateNewAudioDevice) override;
     bool InputKey(const FInputKeyEventArgs& Event) override;
     void Tick(float DeltaTime) override;
-    void SetEnvironment(int32 Weather, int32 Hour);
+    void PostRender(UCanvas* Canvas) override;
+    void SetEnvironment(int32 Weather, float Hour, float FogScale = 1.f);
     void DetachViewportClient() override;
 
     UFUNCTION(Exec)
@@ -23,10 +25,16 @@ public:
 
 private:
     friend class FGta4RuntimeGraphicsTest;
+    friend class FGta4NvidiaGraphicsTest;
+    friend class FGta4GraphicsState;
     void ToggleGraphicsMenu();
     TWeakObjectPtr<UWorld> EnvironmentWorld;
     int32 EnvironmentWeather = 0;
-    int32 EnvironmentHour = 12;
+    float EnvironmentHour = 12.f;
+    float EnvironmentFogScale = 1.f;
+    bool bEnvironmentDirty = true;
+    bool bShowFrameRate = false;
+    float AverageFrameSeconds = 0.0f;
     TSharedPtr<FGta4GraphicsState> Graphics;
     TSharedPtr<SWidget> GraphicsMenu;
 };

@@ -3,6 +3,8 @@
 /Saved/
 /Binaries/
 /Builds/
+/Build/Windows/FileOpenOrder/
+/Plugins/NVIDIA/
 **/Binaries/
 **/Intermediate/
 **/DerivedDataCache/

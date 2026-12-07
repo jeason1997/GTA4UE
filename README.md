@@ -93,7 +93,15 @@ WorldViewer.start()
 
 ### 游戏内图形设置
 
-游戏模式默认进入 `JerseyStreamingPilot`。在编辑器里也可通过 **Tools → Open GTA IV Jersey Streaming Pilot** 打开关卡，再点 **Play**。进入游戏后按 **Esc** 打开设置。显示、画质、渲染和特效分为四页。选项先进入待应用状态，点 **Apply** 才会应用并写入本地 `Saved/Config/Gta4RuntimeGraphics.ini`。分辨率或窗口模式改变后，运行时会先预览 15 秒，点 **Keep** 才保存；选择 **Revert** 或超时会恢复原显示设置。**Defaults** 将默认值载入待应用状态。**Back** 返回地图。硬件光追需要 GPU 和 UE 启动配置支持。 **Environment** 页可从原版 `timecyc.dat` 的天气档位选择光照，并设置整点时间。选择 Fixed daylight 可恢复试验关卡的固定日光。当前雨天和雷暴档调整环境光与雾。
+游戏模式默认进入 `JerseyStreamingPilot`。在编辑器里也可通过 **Tools → Open GTA IV Jersey Streaming Pilot** 打开关卡，再点 **Play**。进入游戏后按 **Esc** 打开图形设置。修改会即时预览，点 **应用** 后写入本地 `Saved/Config/Gta4RuntimeGraphics.ini`。直接返回或按 Esc 会恢复上次应用的设置。分辨率和窗口模式可预览 15 秒，超时会还原。首次启动默认使用 1600×900 窗口模式，视野角默认 60°。
+
+高级参数在对应设置下展开，当前渲染模式不适用的参数会隐藏。光栅模式可选择 SSAO 或光追 AO，光追 AO 需要硬件支持。**环境** 页使用原版 `timecyc.dat` 的天气档位，可以调节雾浓度并连续拖动时间滑杆来预览天空和太阳变化。选择 **固定日光** 可恢复样区的固定光照。
+
+### NVIDIA DLSS 超分与帧生成
+
+从 [NVIDIA Developer](https://developer.nvidia.com/rtx/dlss#dlss-in-unreal-engine-5) 下载 **UE 5.8 DLSS Plugin**。将压缩包 `Plugins` 下的 `DLSS`、`StreamlineCore`、`StreamlineDLSSG`、`StreamlineNGXCommon` 和 `StreamlineReflex` 五个目录放到项目的 `Plugins/NVIDIA/`，然后重新打开项目。插件包留在本机。未安装插件时可以继续使用原有渲染模式。
+
+运行样区后，从 **Esc → 渲染** 的 **超分辨率** 下拉框选择手动渲染比例或 DLSS 超分档位。**DLSS 帧生成**单独设置，需要支持的硬件和独立游戏窗口。UE 5.8 的标准实时路径追踪使用空间缩放，该模式下可调手动渲染比例，也可以开启帧生成。点击 **应用** 保存。
 
 ### 编辑器视口图形设置
 

@@ -586,7 +586,7 @@ bool FGta4WeatherCaptureTest::RunTest(const FString&)
             }
             UE_LOG(LogTemp, Display, TEXT("GTA4 weather capture ready: detail present, asphalt resident mips=%d/%d"),
                 Texture->GetNumResidentMips(), Texture->GetNumMips());
-            Viewport->SetEnvironment(2, 8);
+            Viewport->SetEnvironment(1, 12);
         }
         else if (Phase == 1 || Phase == 3 || Phase == 5 || Phase == 7)
         {
@@ -611,7 +611,7 @@ bool FGta4WeatherCaptureTest::RunTest(const FString&)
                 TestEqual(TEXT("Rain cloud visibility follows weather"), Cloud->IsVisible(), Phase == 5);
             }
             UE_LOG(LogTemp, Display, TEXT("GTA4 asphalt wetness phase %d: %.2f"), Phase, Wetness);
-            const TCHAR* Label = Phase == 1 ? TEXT("SunnyMorning") : Phase == 3 ? TEXT("FoggyMorning") :
+            const TCHAR* Label = Phase == 1 ? TEXT("ExtraSunnyNoon") : Phase == 3 ? TEXT("FoggyMorning") :
                 Phase == 5 ? TEXT("RainMorning") : TEXT("SunnyRestored");
             File = Directory / FString::Printf(TEXT("JerseyDetailedWeather-%s-%s.png"),
                 Label, *FGuid::NewGuid().ToString(EGuidFormats::Digits));
@@ -628,7 +628,7 @@ bool FGta4WeatherCaptureTest::RunTest(const FString&)
             {
                 return true;
             }
-            Viewport->SetEnvironment(Phase == 2 ? 7 : Phase == 4 ? 5 : 2, 8);
+            Viewport->SetEnvironment(Phase == 2 ? 7 : Phase == 4 ? 5 : 1, Phase == 6 ? 12 : 8);
         }
         ++Phase;
         At = Now;

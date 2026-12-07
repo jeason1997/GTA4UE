@@ -46,7 +46,7 @@ class GTA4RUNTIMEVIEWER_API AGta4Environment : public AActor
 public:
     AGta4Environment();
     void Tick(float DeltaSeconds) override;
-    void ApplyTimecycle(int32 Weather, int32 Hour);
+    void ApplyTimecycle(int32 Weather, float Hour, float FogScale);
 
     UPROPERTY(EditAnywhere)
     TArray<FGta4TimecycleKey> Keyframes;
@@ -88,6 +88,7 @@ private:
     TArray<FVector> RainPositions;
     TArray<FTransform> RainTransforms;
     bool bCapturedInitial = false;
+    int32 RainWeather = INDEX_NONE;
     FRotator InitialRotation = FRotator::ZeroRotator;
     FLinearColor InitialSunColor = FLinearColor::White;
     FLinearColor InitialSkyColor = FLinearColor::White;

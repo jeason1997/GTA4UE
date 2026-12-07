@@ -6,6 +6,8 @@
   "Plugins": [
     { "Name": "PythonScriptPlugin", "Enabled": true },
     { "Name": "EditorScriptingUtilities", "Enabled": true },
-    { "Name": "Gta4RuntimeViewer", "Enabled": true }
+    { "Name": "Gta4RuntimeViewer", "Enabled": true },
+    { "Name": "DLSS", "Enabled": true, "Optional": true, "PlatformAllowList": ["Win64"] },
+    { "Name": "StreamlineDLSSG", "Enabled": true, "Optional": true, "PlatformAllowList": ["Win64"] }
   ]
 }
