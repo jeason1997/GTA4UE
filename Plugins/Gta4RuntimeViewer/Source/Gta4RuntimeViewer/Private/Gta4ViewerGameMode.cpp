@@ -16,9 +16,9 @@ AGta4ViewerGameMode::AGta4ViewerGameMode()
     DefaultPawnClass = AGta4FlyCameraPawn::StaticClass();
 }
 
-void AGta4ViewerGameMode::InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage)
+void AGta4ViewerGameMode::InitGame(const FString& MapName, const FString& InOptions, FString& ErrorMessage)
 {
-    Super::InitGame(MapName, Options, ErrorMessage);
+    Super::InitGame(MapName, InOptions, ErrorMessage);
     int32 RemovedPreviews = 0;
     for (TActorIterator<AStaticMeshActor> It(GetWorld()); It; ++It)
     {
@@ -50,6 +50,17 @@ void AGta4ViewerGameMode::ConfigureLevel(UWorld* World, FVector EditorLocation, 
     {
         World->GetWorldSettings()->DefaultGameMode = StaticClass();
         World->EditorViews[LVT_Perspective] = FLevelViewportInfo(EditorLocation, EditorRotation, DEFAULT_ORTHOZOOM);
+    }
+#endif
+}
+
+void AGta4ViewerGameMode::HideActorInEditorAtStartup(AActor* Actor)
+{
+#if WITH_EDITOR
+    if (Actor && !Actor->IsHiddenEdAtStartup())
+    {
+        Actor->Modify();
+        Actor->bHiddenEd = true;
     }
 #endif
 }

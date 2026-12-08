@@ -15,4 +15,7 @@ public:
 
     UFUNCTION(BlueprintCallable, Category = "GTA IV Viewer")
     static void ConfigureLevel(UWorld* World, FVector EditorLocation, FRotator EditorRotation);
+
+    UFUNCTION(BlueprintCallable, Category = "GTA IV Viewer")
+    static void HideActorInEditorAtStartup(AActor* Actor);
 };

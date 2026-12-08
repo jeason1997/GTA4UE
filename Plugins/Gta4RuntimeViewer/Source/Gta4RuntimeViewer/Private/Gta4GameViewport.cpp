@@ -42,6 +42,7 @@
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SExpandableArea.h"
+#include "Widgets/Layout/SSafeZone.h"
 #include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/Layout/SWidgetSwitcher.h"
 #include "Widgets/SBoxPanel.h"
@@ -217,6 +218,9 @@ public:
             LocalSettings.GetInt(Section, Option.Key, Value);
             Draft.Add(Option.Key, Option.Accepts(Value) ? Value : Option.Default);
         }
+#if PLATFORM_IOS
+        Draft.FindChecked(TEXT("Mode")) = 0;
+#endif
         DraftHour = Get(TEXT("Hour"));
         SavedResolution = Get(TEXT("Resolution"));
         SavedWindowMode = Get(TEXT("Window"));
@@ -235,6 +239,9 @@ public:
         {
             Draft.Add(Option.Key, Option.Default);
         }
+#if PLATFORM_IOS
+        Draft.FindChecked(TEXT("Mode")) = 0;
+#endif
         DraftHour = Get(TEXT("Hour"));
     }
 
@@ -699,19 +706,30 @@ public:
             Tabs->AddSlot().FillWidth(1).Padding(0, 0, 6, 0)
             [
                 SNew(SButton)
+#if PLATFORM_IOS
+                .ContentPadding_Lambda([this] { return MobileButtonPadding(); })
+#else
                 .ContentPadding(FMargin(12, 8))
+#endif
                 .ButtonColorAndOpacity_Lambda([this, Page]
                 {
                     return ActiveTab == Page
                         ? FLinearColor(0.12f, 0.48f, 0.78f)
                         : FLinearColor(0.11f, 0.17f, 0.25f);
                 })
+#if PLATFORM_IOS
+                .HAlign(HAlign_Center).VAlign(VAlign_Center)
+#else
                 .Text(FText::FromString(Titles[Page]))
+#endif
                 .OnClicked_Lambda([this, Page]
                 {
                     SelectPage(Page);
                     return FReply::Handled();
                 })
+#if PLATFORM_IOS
+                [MobileButtonLabel(FText::FromString(Titles[Page]))]
+#endif
             ];
 
             TSharedRef<SVerticalBox> Rows = SNew(SVerticalBox);
@@ -729,7 +747,12 @@ public:
                     TSharedRef<SExpandableArea> Area =
                         SNew(SExpandableArea).InitiallyCollapsed(true)
                         .AreaTitle(FText::FromString(TEXT("详细设置")))
+#if PLATFORM_IOS
+                        .AreaTitleFont_Lambda([this] { return MobileMenuFont(); })
+                        .HeaderPadding_Lambda([this] { return MobileButtonPadding(); })
+#else
                         .HeaderPadding(FMargin(10, 2))
+#endif
                         .Visibility_Lambda([this, ChildIndices]
                         {
                             return ChildIndices.ContainsByPredicate([this](int32 Child)
@@ -744,37 +767,69 @@ public:
             }
             Pages->AddSlot()[SNew(SScrollBox).ScrollBarVisibility(EVisibility::Visible) + SScrollBox::Slot()[Rows]];
         }
-        ChildSlot
-        [
-            SNew(SBorder).Padding(24)
+        const TSharedRef<SWidget> Layout =
+            SNew(SBorder)
+#if PLATFORM_IOS
+            .Padding_Lambda([this] { return FMargin(0, 10 * MobileMenuScale(), 44 * MobileMenuScale(), 10 * MobileMenuScale()); })
+            .HAlign(HAlign_Right).VAlign(VAlign_Fill)
+#else
+            .Padding(24).HAlign(HAlign_Center).VAlign(VAlign_Center)
+#endif
             .BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
             .BorderBackgroundColor(FLinearColor::Transparent)
-            .HAlign(HAlign_Center).VAlign(VAlign_Center)
             [
-                SNew(SBorder).Padding(24)
+                SNew(SBorder)
+#if PLATFORM_IOS
+                .Padding_Lambda([this] { return FMargin(9 * MobileMenuScale()); })
+#else
+                .Padding(24)
+#endif
                 .BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
                 .BorderBackgroundColor(FLinearColor(0.025f, 0.038f, 0.065f, 1.0f))
                 [
-                  SNew(SBox).WidthOverride(850).HeightOverride(620)
+                  SNew(SBox)
+#if PLATFORM_IOS
+                  .WidthOverride_Lambda([this]
+                  {
+                      const FVector2D Size = GetCachedGeometry().GetLocalSize();
+                      return FOptionalSize(Size.X > 0.0 ? Size.X * 0.45 : 360.0);
+                  })
+#else
+                  .WidthOverride(850).HeightOverride(620)
+#endif
                   [
                     SNew(SVerticalBox)
                     + SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 12)
                     [ SNew(STextBlock).Text(FText::FromString(TEXT("图形设置")))
                         .ShadowOffset(FVector2D(1, 1)).ShadowColorAndOpacity(FLinearColor::Black)
+#if PLATFORM_IOS
+                        .Font_Lambda([this] { return MobileMenuFont(); }) ]
+#else
                         .Font(FCoreStyle::GetDefaultFontStyle("Bold", 26)) ]
+#endif
                     + SVerticalBox::Slot().AutoHeight().Padding(0, 4, 0, 14)
                     [ Tabs ]
                     + SVerticalBox::Slot().FillHeight(1)
                     [ Pages.ToSharedRef() ]
                     + SVerticalBox::Slot().AutoHeight().Padding(0, 12)
                     [ SNew(STextBlock).AutoWrapText(true)
+#if PLATFORM_IOS
+                        .Font_Lambda([this] { return MobileMenuFont(); })
+                        .Visibility_Lambda([this] { return State->CurrentStatus().IsEmpty() ? EVisibility::Collapsed : EVisibility::Visible; })
+#endif
                         .ShadowOffset(FVector2D(1, 1)).ShadowColorAndOpacity(FLinearColor::Black)
                         .Text_Lambda([this] { return State->CurrentStatus(); }) ]
                     + SVerticalBox::Slot().AutoHeight()
                     [
                         SNew(SHorizontalBox)
                         + SHorizontalBox::Slot().FillWidth(1)
-                        [ SNew(SButton).Text(FText::FromString(TEXT("恢复默认")))
+                        [ SNew(SButton)
+#if PLATFORM_IOS
+                            .HAlign(HAlign_Center).VAlign(VAlign_Center)
+                            .ContentPadding_Lambda([this] { return MobileButtonPadding(); })
+#else
+                            .Text(FText::FromString(TEXT("恢复默认")))
+#endif
                             .IsEnabled_Lambda([this] { return !State->IsPreviewingVideo(); }).OnClicked_Lambda([this]
                             {
                                 State->Reset();
@@ -783,10 +838,19 @@ public:
                                     State->PreviewSettings(*Client, true);
                                 }
                                 return FReply::Handled();
-                            }) ]
+                            })
+#if PLATFORM_IOS
+                            [MobileButtonLabel(FText::FromString(TEXT("恢复默认")))]
+#endif
+                        ]
                         + SHorizontalBox::Slot().FillWidth(1).Padding(8, 0)
                         [ SNew(SButton).ButtonColorAndOpacity(FLinearColor(0.12f, 0.48f, 0.78f))
+#if PLATFORM_IOS
+                            .HAlign(HAlign_Center).VAlign(VAlign_Center)
+                            .ContentPadding_Lambda([this] { return MobileButtonPadding(); })
+#else
                             .Text(FText::FromString(TEXT("应用")))
+#endif
                             .OnClicked_Lambda([this]
                             {
                                 if (auto* Client = Viewport.Get())
@@ -796,15 +860,37 @@ public:
                                     State->RequestApply(*Client);
                                 }
                                 return FReply::Handled();
-                            }) ]
+                            })
+#if PLATFORM_IOS
+                            [MobileButtonLabel(FText::FromString(TEXT("应用")))]
+#endif
+                        ]
                         + SHorizontalBox::Slot().FillWidth(1)
-                        [ SNew(SButton).Text(FText::FromString(TEXT("返回")))
-                            .OnClicked_Lambda([this] { OnClose.ExecuteIfBound(); return FReply::Handled(); }) ]
+                        [ SNew(SButton)
+#if PLATFORM_IOS
+                            .HAlign(HAlign_Center).VAlign(VAlign_Center)
+                            .ContentPadding_Lambda([this] { return MobileButtonPadding(); })
+#else
+                            .Text(FText::FromString(TEXT("返回")))
+#endif
+                            .OnClicked_Lambda([this] { OnClose.ExecuteIfBound(); return FReply::Handled(); })
+#if PLATFORM_IOS
+                            [MobileButtonLabel(FText::FromString(TEXT("返回")))]
+#endif
+                        ]
                     ]
                   ]
                 ]
-            ]
+            ];
+#if PLATFORM_IOS
+        ChildSlot
+        [
+            SNew(SSafeZone).HAlign(HAlign_Fill).VAlign(VAlign_Fill)
+            [Layout]
         ];
+#else
+        ChildSlot[Layout];
+#endif
     }
 
     void Tick(const FGeometry& Geometry, const double Now, const float DeltaTime) override
@@ -878,6 +964,12 @@ private:
     FText Unavailable(const FOption& Option, int32 Value) const
     {
         const FStringView Key(Option.Key);
+#if PLATFORM_IOS
+        if (Key == TEXT("Mode") || Key == TEXT("GIQuality"))
+        {
+            return NSLOCTEXT("GTA4Graphics", "IOSRasterOnly", "iOS 使用移动光栅渲染");
+        }
+#endif
         const int32 Mode = State->Get(TEXT("Mode"));
         const bool bLumen = Mode == 1 || Mode == 2;
         const bool bRayTracing = GRHISupportsRayTracing && IsRayTracingEnabled();
@@ -1007,6 +1099,29 @@ private:
     }
 
 
+#if PLATFORM_IOS
+    float MobileMenuScale() const
+    {
+        const FVector2D Size = GetCachedGeometry().GetLocalSize();
+        return FMath::Max(1.0, FMath::Min(Size.X, Size.Y) / 390.0);
+    }
+
+    FSlateFontInfo MobileMenuFont() const
+    {
+        return FCoreStyle::GetDefaultFontStyle("Regular", FMath::RoundToInt(12 * MobileMenuScale()));
+    }
+
+    FMargin MobileButtonPadding() const
+    {
+        return FMargin(3 * MobileMenuScale(), 12 * MobileMenuScale());
+    }
+
+    TSharedRef<SWidget> MobileButtonLabel(FText Label)
+    {
+        return SNew(STextBlock).Text(MoveTemp(Label)).Font_Lambda([this] { return MobileMenuFont(); });
+    }
+#endif
+
     TSharedRef<SWidget> BuildRow(const FOption& Option)
     {
         using FChoice = TSharedPtr<int32>;
@@ -1049,6 +1164,9 @@ private:
         TSharedPtr<SComboBox<FChoice>> Combo;
         TSharedRef<SWidget> Control =
             SAssignNew(Combo, SComboBox<FChoice>)
+#if PLATFORM_IOS
+            .ContentPadding_Lambda([this] { return FMargin(6 * MobileMenuScale(), 7 * MobileMenuScale()); })
+#endif
             .Method(EPopupMethod::UseCurrentWindow)
             .OptionsSource(&*Values)
             .OnComboBoxOpening_Lambda([RefreshChoices, ComboReference]
@@ -1060,8 +1178,15 @@ private:
             })
             .OnGenerateWidget_Lambda([this, Item, Values](FChoice Value)
             {
-                return SNew(STextBlock).Text(ValueLabel(*Item, *Value))
+                TSharedRef<STextBlock> Label = SNew(STextBlock).Text(ValueLabel(*Item, *Value))
                     .ShadowOffset(FVector2D(1, 1)).ShadowColorAndOpacity(FLinearColor::Black);
+#if PLATFORM_IOS
+                Label->SetFont(TAttribute<FSlateFontInfo>::CreateLambda([this] { return MobileMenuFont(); }));
+                return SNew(SBox).MinDesiredHeight_Lambda([this] { return FOptionalSize(42 * MobileMenuScale()); })
+                    .VAlign(VAlign_Center)[Label];
+#else
+                return Label;
+#endif
             })
             .OnSelectionChanged_Lambda([this, Item, bDlss](FChoice Value, ESelectInfo::Type)
             {
@@ -1091,6 +1216,9 @@ private:
             })
             [
                 SNew(STextBlock).ShadowOffset(FVector2D(1, 1)).ShadowColorAndOpacity(FLinearColor::Black)
+#if PLATFORM_IOS
+                .Font_Lambda([this] { return MobileMenuFont(); })
+#endif
                 .Text_Lambda([this, Item, bDlss]
                 {
                     int32 Value = State->Get(Item->Key);
@@ -1122,6 +1250,9 @@ private:
                 + SHorizontalBox::Slot().FillWidth(1)
                 [
                     SNew(SSpinBox<float>)
+#if PLATFORM_IOS
+                    .Font_Lambda([this] { return MobileMenuFont(); })
+#endif
                     .MinValue(float(Option.Values[0]) / Scale).MaxValue(float(Option.Maximum) / Scale)
                     .MinSliderValue(float(Option.Values[0]) / Scale).MaxSliderValue(float(Option.Maximum) / Scale)
                     .Delta(1.f / Scale)
@@ -1143,13 +1274,16 @@ private:
                         }
                         return FText::FromString(Item->Unit);
                     })
+#if PLATFORM_IOS
+                    .Font_Lambda([this] { return MobileMenuFont(); })
+#endif
                 ];
         }
         if (bHour)
         {
             Control = SNew(SHorizontalBox)
                 .IsEnabled_Lambda([this] { return State->Get(TEXT("Weather")) != 0; })
-                + SHorizontalBox::Slot().FillWidth(1).VAlign(VAlign_Center)
+                + SHorizontalBox::Slot().FillWidth(1).VAlign(PLATFORM_IOS ? VAlign_Fill : VAlign_Center)
                 [
                     SNew(SSlider)
                     .SliderBarColor(FLinearColor(0.6f, 0.85f, 1.f))
@@ -1159,7 +1293,11 @@ private:
                 ]
                 + SHorizontalBox::Slot().AutoWidth().Padding(12, 0, 0, 0).VAlign(VAlign_Center)
                 [
-                    SNew(STextBlock).ShadowOffset(FVector2D(1, 1)).ShadowColorAndOpacity(FLinearColor::Black).Text_Lambda([this]
+                    SNew(STextBlock).ShadowOffset(FVector2D(1, 1)).ShadowColorAndOpacity(FLinearColor::Black)
+#if PLATFORM_IOS
+                    .Font_Lambda([this] { return MobileMenuFont(); })
+#endif
+                    .Text_Lambda([this]
                     {
                         const int32 Seconds = FMath::Min(86399, FMath::FloorToInt(State->DraftHour * 3600.f));
                         return FText::FromString(FString::Printf(TEXT("%02d:%02d:%02d"),
@@ -1180,11 +1318,21 @@ private:
                     .Text(FText::FromString(Option.Label))
                     .ColorAndOpacity(FSlateColor(FLinearColor(0.88f, 0.91f, 0.96f)))
                     .ShadowOffset(FVector2D(1, 1)).ShadowColorAndOpacity(FLinearColor::Black)
+#if PLATFORM_IOS
+                    .Font_Lambda([this] { return MobileMenuFont(); })
+                    .AutoWrapText(true)
+#else
                     .Font(FCoreStyle::GetDefaultFontStyle("Regular", 14))
+#endif
                 ]
                 + SHorizontalBox::Slot().FillWidth(1)
                 [
+#if PLATFORM_IOS
+                    SNew(SBox).MinDesiredHeight_Lambda([this] { return FOptionalSize(42 * MobileMenuScale()); })
+                    [Control]
+#else
                     Control
+#endif
                 ]
             ];
     }
@@ -1216,6 +1364,19 @@ void UGta4GameViewport::Init(FWorldContext& Context, UGameInstance* OwningGameIn
 void UGta4GameViewport::Tick(float DeltaTime)
 {
     Super::Tick(DeltaTime);
+#if PLATFORM_IOS
+    if (!MobileControls)
+    {
+        CreateMobileControls();
+    }
+    if (!bMobileMapMountAttempted && GetWorld() && GetWorld()->HasBegunPlay() &&
+        FPlatformTime::Seconds() >= NextMobileMapCheck)
+    {
+        NextMobileMapCheck = FPlatformTime::Seconds() + 1.0;
+        TryOpenMobileMap();
+    }
+    TickMobileMovement();
+#endif
     if (DeltaTime > 0.0f)
     {
         AverageFrameSeconds = AverageFrameSeconds > 0.0f
@@ -1245,6 +1406,7 @@ void UGta4GameViewport::Tick(float DeltaTime)
 void UGta4GameViewport::PostRender(UCanvas* Canvas)
 {
     Super::PostRender(Canvas);
+#if !PLATFORM_IOS
     if (bShowFrameRate && Canvas && AverageFrameSeconds > 0.0f)
     {
         const FText Label = FText::Format(NSLOCTEXT("GTA4Graphics", "RenderedFrameRate", "{0} FPS"),
@@ -1254,6 +1416,7 @@ void UGta4GameViewport::PostRender(UCanvas* Canvas)
         Counter.EnableShadow(FLinearColor::Black);
         Canvas->DrawItem(Counter);
     }
+#endif
 }
 
 void UGta4GameViewport::SetEnvironment(int32 Weather, float Hour, float FogScale)
@@ -1318,6 +1481,13 @@ void UGta4GameViewport::ToggleGraphicsMenu()
 
 void UGta4GameViewport::DetachViewportClient()
 {
+#if PLATFORM_IOS
+    if (MobileControls)
+    {
+        RemoveViewportWidgetContent(MobileControls.ToSharedRef());
+        MobileControls.Reset();
+    }
+#endif
     if (Graphics && Graphics->IsPreviewingVideo())
     {
         Graphics->EndVideoPreview(*this, false);

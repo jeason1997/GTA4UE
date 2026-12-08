@@ -119,3 +119,20 @@ WorldViewer.start()
 ```
 
 固定区块试验关卡保存在 `Content/Maps/JerseyViewerPilot.umap`。运行时动态试验关卡是 `Content/Maps/JerseyStreamingPilot.umap`，由相同命令将 `-WorldView jerseylevel` 改为 `-WorldView jerseystream` 生成。运行时关卡使用原始 LOD 关系约束道路区块的交接，并在远离时卸载。全城动态导入等待试验区验收。
+
+打开 `JerseyStreamingPilot` 后点 **Play**，区块流送器会按玩家位置加载街景。该关卡打开时只放置环境和出生点等启动所需的对象。
+
+### iOS 安装与操作
+
+在 `Builds/GTA4UE-iOS` 取出 `GTA4UE.ipa` 和 `GTA4-Map-v2` 文件夹。用 Sideloadly 签名并安装 IPA，启动一次应用，然后在「文件 → 我的 iPhone → GTA4UE」中复制整个地图文件夹。游戏检测到完整的地图包后会自动进入地图。原地更新时保持同一个 App 标识和地图包版本，才能复用已导入的地图。
+
+横屏浏览时，在画面左半边拖动以平移，右半边拖动以转动视角。按住右下角的「上升」或「下降」改变高度，点右上角的「设置」打开图形菜单。
+
+生成 iOS 包时，先在 macOS 上编译并导出未签名的原生应用 ZIP，内含 `Payload/GTA4UE.app`。接着在 Windows 使用相同版本的编辑器模块运行 iOS Shipping Cook/Stage，启用 `-VersionCookedContent`，将日志写入 `Saved/Logs/StageIOS-Versioned.log`。保留该次构建生成的 Zen Cook 数据和 AutomationTool 的 Pak/IoStore 响应文件，用下列命令拆分容器并覆盖输出目录中的 IPA。
+
+```powershell
+[Environment]::SetEnvironmentVariable('UE-ZenDataPath', (Resolve-Path DerivedDataCache/Zen).Path, 'Process')
+python Scripts/PackageGta4IOS.py --engine 'F:/Epic Games/UE_5.8/Engine' --native 'Saved/Temp/iOSRemote/NativeMobile.zip'
+```
+
+仅更新原生代码且 Cook 数据仍兼容时，可加 `--reuse-containers` 复用已有容器。地图格式发生不兼容变更时，需要同步修改移动端读取的地图包版本和打包脚本的输出版本。

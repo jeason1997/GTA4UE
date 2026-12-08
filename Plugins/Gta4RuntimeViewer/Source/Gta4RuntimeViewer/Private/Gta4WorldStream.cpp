@@ -15,6 +15,10 @@
 #include "Materials/MaterialInterface.h"
 #include "NaniteSceneProxy.h"
 
+#if PLATFORM_IOS
+uint64 GetGta4IOSAvailableMemory();
+#endif
+
 namespace
 {
 UStaticMesh* GetReadyMesh(const FSoftObjectPath& Path)
@@ -62,6 +66,40 @@ void AGta4WorldStream::UpdateTiles(const FVector& Camera)
 {
     TMap<FIntPoint, FTile> Desired;
     const float Radius = GetVisibleRadius();
+#if PLATFORM_IOS
+    const uint64 AvailableBytes = GetGta4IOSAvailableMemory();
+    const FGta4StreamCell* DetailCell = nullptr;
+    double NearestDetail = Catalog->CellSize * 1.5;
+    for (const FGta4StreamCell& Cell : Catalog->Cells)
+    {
+        const double Distance = FVector::Dist2D(Camera, Cell.Origin);
+        if (Distance < NearestDetail && !Cell.Detail.IsNull() && !Unavailable.Contains(Cell.Detail))
+        {
+            NearestDetail = Distance;
+            DetailCell = &Cell;
+        }
+    }
+    TSet<FIntPoint> DetailCells;
+    if (DetailCell)
+    {
+        DetailCells.Add(DetailCell->Cell);
+        // Opposite ends of a road can require each other to change LOD together.
+        const double LinkRangeSquared = FMath::Square(Catalog->CellSize * 0.65);
+        int32 PreviousCount;
+        do
+        {
+            PreviousCount = DetailCells.Num();
+            for (const FGta4SurfaceLink& Link : Catalog->SurfaceLinks)
+            {
+                if (DetailCells.Contains(Link.Parent) &&
+                    FVector::DistSquared2D(Camera, Link.Anchor) < LinkRangeSquared)
+                {
+                    DetailCells.Add(Link.Child);
+                }
+            }
+        } while (DetailCells.Num() != PreviousCount);
+    }
+#endif
     for (const FGta4StreamCell& Cell : Catalog->Cells)
     {
         const double Distance = FVector::Dist2D(Camera, Cell.Origin);
@@ -70,8 +108,14 @@ void AGta4WorldStream::UpdateTiles(const FVector& Camera)
             continue;
         }
         const FTile* Live = LiveTiles.Find(Cell.Cell);
-        const bool bHasOverview = !Cell.Overview.IsNull() && !Unavailable.Contains(Cell.Overview);
-        const bool bCanShowDetail = Live || !bHasOverview || GetReadyMesh(Cell.Detail);
+#if PLATFORM_IOS
+        const bool bCanShowDetail = DetailCells.Contains(Cell.Cell) &&
+            (AvailableBytes >= 640ull * 1024 * 1024 || Pending.Contains(Cell.Detail) || GetReadyMesh(Cell.Detail));
+#else
+        // Request nearby detail immediately. Requiring a live overview first adds
+        // a whole package load before the street meshes can start compiling.
+        constexpr bool bCanShowDetail = true;
+#endif
         const bool bDetail = bCanShowDetail && !Cell.Detail.IsNull() && !Unavailable.Contains(Cell.Detail) &&
             Distance < Catalog->CellSize * (Live && Live->bDetail ? 1.9 : 1.5);
         const FSoftObjectPath& Path = bDetail ? Cell.Detail : Cell.Overview;
@@ -123,7 +167,12 @@ void AGta4WorldStream::UpdateTiles(const FVector& Camera)
     {
         return FVector::DistSquared2D(A.Origin, Camera) < FVector::DistSquared2D(B.Origin, Camera);
     });
-    const int32 Count = FMath::Min(Loads.Num(), FMath::Max(0, 3 - Outstanding));
+#if PLATFORM_IOS
+    const int32 LoadSlots = AvailableBytes >= 512ull * 1024 * 1024 ? 1 : 0;
+#else
+    constexpr int32 LoadSlots = 3;
+#endif
+    const int32 Count = FMath::Min(Loads.Num(), FMath::Max(0, LoadSlots - Outstanding));
     for (int32 Index = 0; Index < Count; ++Index)
     {
         const FSoftObjectPath& Path = Loads[Index]->Path;

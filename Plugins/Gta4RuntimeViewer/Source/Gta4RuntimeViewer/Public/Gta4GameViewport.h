@@ -20,6 +20,11 @@ public:
     void SetEnvironment(int32 Weather, float Hour, float FogScale = 1.f);
     void DetachViewportClient() override;
 
+#if PLATFORM_IOS
+    bool InputTouch(FViewport* InViewport, const FTouchId TouchId, ETouchType::Type Type,
+        const FVector2D& TouchLocation, float Force, uint64 Timestamp) override;
+#endif
+
     UFUNCTION(Exec)
     void Gta4Graphics();
 
@@ -37,4 +42,21 @@ private:
     float AverageFrameSeconds = 0.0f;
     TSharedPtr<FGta4GraphicsState> Graphics;
     TSharedPtr<SWidget> GraphicsMenu;
+#if PLATFORM_IOS
+    void CreateMobileControls();
+    void TryOpenMobileMap();
+    void TickMobileMovement();
+    TSharedPtr<SWidget> MobileControls;
+    FText ImportStatus;
+    TOptional<FTouchId> MoveTouch;
+    TOptional<FTouchId> LookTouch;
+    FVector2D MoveOrigin = FVector2D::ZeroVector;
+    FVector2D MoveInput = FVector2D::ZeroVector;
+    FVector2D LookPrevious = FVector2D::ZeroVector;
+    bool bAscending = false;
+    bool bDescending = false;
+    bool bMobileMapMounted = false;
+    bool bMobileMapMountAttempted = false;
+    double NextMobileMapCheck = 0.0;
+#endif
 };

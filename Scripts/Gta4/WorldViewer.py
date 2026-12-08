@@ -1123,16 +1123,12 @@ def export_jersey_level(root, streaming=False):
         viewer.bind_existing()
         focus_cell = tuple(math.floor(value / viewer.tile_size) for value in focus[:2])
         if streaming:
+            near_tile = viewer.select(position, available_only=True, radius=1.8).get(focus_cell)
+            if not near_tile or not near_tile["name"].startswith("detail_"):
+                raise RuntimeError("The Jersey streaming catalog is missing the street detail mesh")
             streamer = spawn(ue.Gta4WorldStream, "Jersey runtime streaming")
             streamer.set_editor_property("catalog", save_jersey_catalog(viewer, position))
             streamer.set_editor_property("visible_cell_radius", 2.4)
-            viewer.refresh(position, limit=len(viewer.tiles), radius=1.8)
-            if not viewer.visible.get(focus_cell, ("",))[0].startswith("detail_"):
-                raise RuntimeError("The Jersey editor preview is missing its street detail mesh")
-            for _, actor in viewer.visible.values():
-                actor.tags = [VIEWER_TAG, ue.Name("Gta4EditorPreview")]
-                actor.set_actor_enable_collision(False)
-                actor.set_actor_hidden_in_game(True)
         else:
             viewer.refresh(position, limit=len(viewer.tiles), radius=1.8)
             if not viewer.visible.get(focus_cell, ("",))[0].startswith("detail_"):
@@ -1142,6 +1138,8 @@ def export_jersey_level(root, streaming=False):
         sky, fog, atmosphere = configure_quality_pilot(viewer, "lumenhardware")
         if viewer.water:
             viewer.water.static_mesh_component.set_material(0, shoreline_material("lumenhardware"))
+            if streaming:
+                ue.Gta4ViewerGameMode.hide_actor_in_editor_at_startup(viewer.water)
         viewer.lights[0].light_component.set_intensity(8.0)
         add_timecycle_environment(viewer, sky, fog, atmosphere, bind_weather_surfaces(viewer, root))
         post = spawn(ue.PostProcessVolume, "Jersey daylight exposure")
