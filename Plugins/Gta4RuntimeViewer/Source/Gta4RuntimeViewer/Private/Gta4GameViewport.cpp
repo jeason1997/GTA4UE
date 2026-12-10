@@ -160,6 +160,7 @@ const TArray<FOption> Options = {
     {TEXT("PathDOF"), TEXT("路径追踪参考景深"), {0, 1}, 0, {TEXT("关闭"), TEXT("开启")}},
     {TEXT("WeatherFogDensity"), TEXT("雾浓度"), {0}, 100, {}, 400, TEXT("%")},
     {TEXT("FOV"), TEXT("视野角（FOV）"), {30}, 60, {}, 120, TEXT("°")},
+    {TEXT("DLSSRayReconstruction"), TEXT("DLSS 光线重构"), {0, 1}, 0, {TEXT("关闭"), TEXT("开启")}},
 };
 
 constexpr const TCHAR* Section = TEXT("GTAIV.Graphics");
@@ -395,6 +396,9 @@ public:
             }
         }
         SetCVar(TEXT("r.AntiAliasingMethod"), bDlssActive ? 2 : Get(TEXT("AA")));
+        const bool bRayReconstruction = Get(TEXT("DLSSRayReconstruction")) && Get(TEXT("Mode")) == 2 &&
+            GRHISupportsRayTracing && IsRayTracingEnabled() && bDlssActive;
+        const bool bRayReconstructionApplied = Gta4NvidiaGraphics::SetRayReconstruction(bRayReconstruction);
         const bool bFramesApplied = Gta4NvidiaGraphics::SetFrameGeneration(RequestedFrames);
         if (Frames && !bStandalone)
         {
@@ -409,8 +413,13 @@ public:
             Status = FText::FromString(!bFramesApplied ? Gta4NvidiaGraphics::FrameGenerationUnavailableReason()
                 : TEXT("当前配置不支持所选的 DLSS 超分档位。"));
         }
-        UE_LOG(LogTemp, Display, TEXT("GTA4 NVIDIA: SR requested=%d applied=%d scale=%.2f FG requested=%d applied=%d"),
-            Dlss, bDlssActive ? RequestedDlss : 0, Scale, Frames, bFramesApplied ? RequestedFrames : 0);
+        else if (!bRayReconstructionApplied)
+        {
+            Status = FText::FromString(TEXT("当前配置无法切换 DLSS 光线重构。"));
+        }
+        UE_LOG(LogTemp, Display, TEXT("GTA4 NVIDIA: SR requested=%d applied=%d scale=%.2f FG requested=%d applied=%d RR requested=%d applied=%d"),
+            Dlss, bDlssActive ? RequestedDlss : 0, Scale, Frames, bFramesApplied ? RequestedFrames : 0,
+            Get(TEXT("DLSSRayReconstruction")), bRayReconstruction && bRayReconstructionApplied);
     }
 
     void ApplyWorldSettings(UWorld* World, bool bRayTracedAO) const
@@ -691,7 +700,7 @@ public:
         const TCHAR* Titles[] = {TEXT("显示"), TEXT("画质"), TEXT("渲染"), TEXT("特效"), TEXT("环境")};
         const TArray<TArray<int32>> Sections = {
             {2, 3, 84, 5, 6, 28, 7}, {8, 9, 10, 11, 12, 13, 14},
-            {0, 1, 26, 27, 15, 16}, {71, 17, 18, 19, 20, 21}, {24, 25},
+            {0, 1, 26, 85, 27, 15, 16}, {71, 17, 18, 19, 20, 21}, {24, 25},
         };
         const TMap<int32, TArray<int32>> Advanced = {
             {0, {42, 43, 44, 45, 47, 59, 64, 22, 23, 49, 61, 67, 81, 82}},
@@ -1077,6 +1086,22 @@ private:
             if (!SupportedSuperResolution.Contains(Value))
             {
                 return FText::FromString(TEXT("当前显卡或驱动不支持此 DLSS 档位"));
+            }
+        }
+        if (Key == TEXT("DLSSRayReconstruction"))
+        {
+            if (Mode != 2 || !bRayTracing)
+            {
+                return FText::FromString(TEXT("需要硬件 Lumen 和可用的硬件光追"));
+            }
+            if (!Gta4NvidiaGraphics::SupportsRayReconstruction())
+            {
+                return FText::FromString(TEXT("当前显卡、驱动或 DLSS 插件不支持光线重构"));
+            }
+            const int32 Dlss = State->Get(TEXT("DLSS"));
+            if (Dlss == 0 || !SupportedSuperResolution.Contains(Dlss))
+            {
+                return FText::FromString(TEXT("先选择可用的 DLSS 超分辨率档位或 DLAA"));
             }
         }
         if (Key == TEXT("DLSSFrames"))
@@ -1496,6 +1521,10 @@ void UGta4GameViewport::DetachViewportClient()
     {
         RemoveViewportWidgetContent(GraphicsMenu.ToSharedRef());
         GraphicsMenu.Reset();
+    }
+    if (Graphics && Graphics->Get(TEXT("DLSSRayReconstruction")))
+    {
+        Gta4NvidiaGraphics::SetRayReconstruction(false);
     }
     Super::DetachViewportClient();
 }

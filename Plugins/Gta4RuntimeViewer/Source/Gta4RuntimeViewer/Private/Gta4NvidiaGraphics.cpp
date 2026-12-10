@@ -129,6 +129,23 @@ bool Gta4NvidiaGraphics::SupportsSuperResolutionMode(int32 Mode)
         && Check.SetEnum(TEXT("DLSSMode"), SuperResolutionModes[Mode]) && Check.Result();
 }
 
+bool Gta4NvidiaGraphics::SupportsRayReconstruction()
+{
+    return FNvidiaCall(DlssLibrary, TEXT("IsDLSSRRSupported")).Result();
+}
+
+bool Gta4NvidiaGraphics::SetRayReconstruction(bool bEnabled)
+{
+    if (!SupportsRayReconstruction())
+    {
+        return !bEnabled;
+    }
+
+    FNvidiaCall Set(DlssLibrary, TEXT("EnableDLSSRR"));
+    return Set.Set<FBoolProperty>(TEXT("bEnabled"), bEnabled) && Set.Invoke() &&
+        FNvidiaCall(DlssLibrary, TEXT("IsDLSSRREnabled")).Result() == bEnabled;
+}
+
 bool Gta4NvidiaGraphics::SupportsFrameGenerationMode(int32 Mode)
 {
     if (Mode == 0)
