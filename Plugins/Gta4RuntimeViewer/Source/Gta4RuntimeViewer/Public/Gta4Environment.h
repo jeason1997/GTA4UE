@@ -94,7 +94,6 @@ private:
     FLinearColor InitialSkyColor = FLinearColor::White;
     FLinearColor InitialFogColor = FLinearColor::Black;
     float InitialSunIntensity = 0;
-    float InitialFillIntensity = 0;
     float InitialSkyIntensity = 0;
     float InitialFogDensity = 0;
     float InitialRayleighScale = 1;

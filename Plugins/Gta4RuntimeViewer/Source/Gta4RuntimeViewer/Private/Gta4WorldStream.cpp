@@ -516,6 +516,16 @@ bool FGta4StreamingFlightTest::RunTest(const FString&)
             return false;
         }
 
+        const auto* Bounces = Console.FindConsoleVariable(TEXT("r.SampledLighting.Indirect.MaxBounces"));
+        const auto* Roulette = Console.FindConsoleVariable(TEXT("r.SampledLighting.Indirect.AggressiveRussianRoulette"));
+        const auto* Candidates = Console.FindConsoleVariable(TEXT("r.SampledLighting.Indirect.ReSTIRPT.InitialCandidates"));
+        if (!TestTrue(TEXT("ReSTIR PT retains first-bounce paths with the intended sampling budget"),
+            Bounces && Bounces->GetInt() == 4 && Roulette && !Roulette->GetBool() &&
+            Candidates && Candidates->GetInt() == 1))
+        {
+            return false;
+        }
+
         FString Screenshot;
         if (!FParse::Param(FCommandLine::Get(), TEXT("Gta4NoMotionCapture")))
         {

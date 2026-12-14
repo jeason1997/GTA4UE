@@ -1,9 +1,11 @@
 {
   "FileVersion": 3,
-  "EngineAssociation": "5.8",
+  "EngineAssociation": "{7C89AE30-FFE4-47A5-BFA4-AD6CD34F84BD}",
   "Category": "",
   "Description": "Manifest-driven Unreal map import",
   "Plugins": [
+    { "Name": "StreamlineDeepDVC", "Enabled": false },
+    { "Name": "DLSSMoviePipelineSupport", "Enabled": false },
     { "Name": "PythonScriptPlugin", "Enabled": true },
     { "Name": "EditorScriptingUtilities", "Enabled": true },
     { "Name": "Gta4RuntimeViewer", "Enabled": true },

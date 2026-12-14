@@ -87,7 +87,7 @@ const TArray<FOption> Options = {
     {TEXT("GIQuality"), TEXT("全局光照质量"), {0, 1, 2, 3, 4}, 2},
     {TEXT("ReflectionQuality"), TEXT("反射质量"), {0, 1, 2, 3, 4}, 2},
     {TEXT("PostQuality"), TEXT("后处理质量"), {0, 1, 2, 3, 4}, 2},
-    {TEXT("AO"), TEXT("环境光遮蔽"), {0, 1, 2}, 1, {TEXT("关闭"), TEXT("SSAO"), TEXT("光追 AO（RTAO）")}},
+    {TEXT("AO"), TEXT("环境光遮蔽"), {0, 1, 2, 3}, 1, {TEXT("关闭"), TEXT("自动（Lumen 短程 / 光栅 SSAO）"), TEXT("光追 AO（RTAO）"), TEXT("SSAO")}},
     {TEXT("Reflections"), TEXT("反射"), {0, 1}, 1, {TEXT("关闭"), TEXT("开启")}},
     {TEXT("Bloom"), TEXT("泛光质量"), {0, 1, 3, 5}, 3, {TEXT("关闭"), TEXT("低"), TEXT("中"), TEXT("高")}},
     {TEXT("LensFlare"), TEXT("镜头光晕"), {0, 1, 2, 3}, 0, {TEXT("关闭"), TEXT("低"), TEXT("中"), TEXT("高")}},
@@ -137,7 +137,7 @@ const TArray<FOption> Options = {
     {TEXT("RTAOMaterials"), TEXT("RTAO 材质遮罩"), {0, 1}, 0, {TEXT("关闭"), TEXT("开启")}},
     {TEXT("LumenGIScreen"), TEXT("Lumen 间接光屏幕追踪"), {0, 1}, 1, {TEXT("关闭"), TEXT("开启")}},
     {TEXT("LumenRefScreen"), TEXT("Lumen 反射屏幕追踪"), {0, 1}, 1, {TEXT("关闭"), TEXT("开启")}},
-    {TEXT("PathAtmosphere"), TEXT("路径追踪参考大气"), {0, 1}, 1, {TEXT("关闭"), TEXT("开启")}},
+    {TEXT("PathAtmosphere"), TEXT("路径追踪参考大气"), {0, 1}, 0, {TEXT("关闭"), TEXT("开启")}},
     {TEXT("SSAOMethod"), TEXT("屏幕空间算法"), {0, 1}, 0, {TEXT("标准 SSAO"), TEXT("GTAO")}},
     {TEXT("SSAOTemporal"), TEXT("GTAO 时间混合权重"), {1}, 10, {}, 100, TEXT("%")},
     {TEXT("LumenHitLighting"), TEXT("Lumen 命中光照"), {0, 1, 2, 3}, 0,
@@ -702,6 +702,11 @@ public:
         if (bRealtimePathTracing)
         {
             SetCVar(TEXT("r.SampledLighting.Indirect.Mode"), 2);
+            // Preserve first-bounce paths in occluded interiors. One candidate keeps
+            // the extra path depth affordable without lifting direct lighting.
+            SetCVar(TEXT("r.SampledLighting.Indirect.MaxBounces"), 4);
+            SetCVar(TEXT("r.SampledLighting.Indirect.AggressiveRussianRoulette"), 0);
+            SetCVar(TEXT("r.SampledLighting.Indirect.ReSTIRPT.InitialCandidates"), 1);
             SetCVar(TEXT("r.SampledLighting.Indirect.MultiBounceWithLumen"), 0);
             SetCVar(TEXT("r.SampledLighting.Indirect.FallbackLightingEval"), 0);
             SetCVar(TEXT("r.SampledLighting.AccumulationMode"), 0);
@@ -709,10 +714,11 @@ public:
         }
         SetCVar(TEXT("r.RayTracing.Shadows"), Shadows == 2);
         const int32 AO = Get(TEXT("AO"));
-        const bool bSSAO = AO == 1 && Mode != 3 && !bRealtimePathTracing;
+        const bool bShortRangeAO = AO == 1 && (Mode == 1 || Mode == 2);
+        const bool bSSAO = (AO == 1 && Mode == 0) || (AO == 3 && Mode >= 0 && Mode <= 2);
         const bool bRTAO = AO == 2 && Mode == 0 && bRayTracing;
-        Viewport.GetEngineShowFlags()->SetAmbientOcclusion(bSSAO || bRTAO);
-        SetCVar(TEXT("r.Lumen.ScreenProbeGather.ShortRangeAO"), 0);
+        Viewport.GetEngineShowFlags()->SetAmbientOcclusion(bSSAO || bRTAO || bShortRangeAO);
+        SetCVar(TEXT("r.Lumen.ScreenProbeGather.ShortRangeAO"), bShortRangeAO);
         SetCVar(TEXT("r.Lumen.DiffuseIndirect.SSAO"), bSSAO && Mode != 0);
         SetCVar(TEXT("r.AmbientOcclusionLevels"), bSSAO ? -1 : 0);
         SetCVar(TEXT("r.AmbientOcclusion.Method"), Get(TEXT("SSAOMethod")));
@@ -1124,7 +1130,8 @@ private:
                 return FText::FromString(TEXT("先选择光追 AO（RTAO）"));
             }
         }
-        if (Key.StartsWith(TEXT("SSAO")) && State->Get(TEXT("AO")) != 1)
+        if (Key.StartsWith(TEXT("SSAO")) && State->Get(TEXT("AO")) != 3 &&
+            !(Mode == 0 && State->Get(TEXT("AO")) == 1))
         {
             return FText::FromString(TEXT("先选择 SSAO"));
         }

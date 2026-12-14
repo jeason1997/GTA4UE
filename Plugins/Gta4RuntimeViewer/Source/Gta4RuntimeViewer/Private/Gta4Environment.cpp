@@ -6,6 +6,7 @@
 #include "Components/SkyLightComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/World.h"
+#include "HAL/IConsoleManager.h"
 #include "Materials/MaterialParameterCollection.h"
 #include "Materials/MaterialParameterCollectionInstance.h"
 #include "GameFramework/PlayerController.h"
@@ -100,7 +101,7 @@ void AGta4Environment::ApplyTimecycle(int32 Weather, float Hour, float FogScale)
         InitialRotation = Sun->GetActorRotation();
         InitialSunIntensity = SunLight->Intensity;
         // The preview fill has no shadows and can wash out indirect contact shading.
-        InitialFillIntensity = FillLight ? FillLight->Intensity * 0.35f : 0;
+        if (FillLight) { FillLight->SetIntensity(0.f); }
         InitialSunColor = SunLight->GetLightColor();
         InitialSkyIntensity = Sky->Intensity;
         InitialSkyColor = Sky->GetLightColor();
@@ -117,8 +118,7 @@ void AGta4Environment::ApplyTimecycle(int32 Weather, float Hour, float FogScale)
         RainWeather = Weather;
     }
     const float CloudCover = Weather == 5 || Weather == 8 ? 1.f : Weather == 6 ? 0.84f : 0.f;
-    // The imported map uses fixed exposure and single-digit sun intensity.
-    // Compensate the visible clear atmosphere without increasing direct lighting on the map.
+    // The sky dome is graded separately from direct light in the imported timecycle.
     Atmosphere->SetSkyLuminanceFactor(FMath::Lerp(
         FLinearColor(5.0f, 7.5f, 10.0f), FLinearColor::White, CloudCover));
     if (RainCloud)
@@ -134,14 +134,39 @@ void AGta4Environment::ApplyTimecycle(int32 Weather, float Hour, float FogScale)
         GetWorld()->GetParameterCollectionInstance(SurfaceParameters)->SetScalarParameterValue(TEXT("Wetness"), Wetness);
     }
 
+    auto ApplySky = [&](float Intensity, FLinearColor Tint, float Daylight)
+    {
+        // The atmosphere has no night light source. Keep the map's cubemap for
+        // twilight, rain and lower quality settings where live capture is unavailable.
+        static const IConsoleVariable* Capture = IConsoleManager::Get().FindConsoleVariable(
+            TEXT("r.SkyLight.RealTimeReflectionCapture"));
+        const bool bLive = GetWorld()->GetFeatureLevel() >= ERHIFeatureLevel::SM5 &&
+            Capture && Capture->GetInt() != 0 && CloudCover == 0.f &&
+            Daylight >= 0.35f && SunLight->Intensity > 0.1f;
+        if (Sky->bRealTimeCapture != bLive)
+        {
+            Sky->SourceType = bLive ? SLS_CapturedScene : SLS_SpecifiedCubemap;
+            Sky->SetRealTimeCaptureEnabled(bLive);
+            Sky->SetCaptureIsDirty();
+            Sky->MarkRenderStateDirty();
+        }
+        if (bLive)
+        {
+            // Compensate the blue sky-dome grade and avoid applying the solar
+            // intensity curve twice (once in the capture and once in the timecycle).
+            Tint *= FLinearColor(1.f, 0.67f, 0.48f);
+            Intensity *= FMath::Clamp(0.245f * InitialSunIntensity / SunLight->Intensity, 0.15f, 1.f);
+        }
+        Sky->SetLightColor(Tint);
+        Sky->SetIntensity(Intensity);
+    };
+
     if (Weather == 0)
     {
         Sun->SetActorRotation(InitialRotation);
         SunLight->SetIntensity(InitialSunIntensity);
-        if (FillLight) { FillLight->SetIntensity(InitialFillIntensity); }
         SunLight->SetLightColor(InitialSunColor, false);
-        Sky->SetIntensity(InitialSkyIntensity);
-        Sky->SetLightColor(InitialSkyColor);
+        ApplySky(InitialSkyIntensity, InitialSkyColor, 1.f);
         Fog->SetFogDensity(InitialFogDensity * FogScale);
         Fog->SetFogInscatteringColor(InitialFogColor);
         return;
@@ -189,16 +214,12 @@ void AGta4Environment::ApplyTimecycle(int32 Weather, float Hour, float FogScale)
     SunLight->SetLightColor(FMath::Lerp(FLinearColor::White, Direct, 0.65f), false);
     SunLight->SetIntensity(InitialSunIntensity * Daylight * FMath::Lerp(0.25f, 1.15f, Direct.GetLuminance()) *
         (1.f - CloudCover));
-    if (FillLight)
-    {
-        FillLight->SetIntensity(InitialFillIntensity * FMath::Lerp(0.06f, 0.85f, Daylight) * (1.f - CloudCover));
-    }
     const FLinearColor SkyTint = FMath::Lerp(FLinearColor::White, Ambient, 0.58f);
     const FLinearColor OvercastTint(0.95f, 0.97f, 1.f);
-    Sky->SetLightColor(FMath::Lerp(SkyTint, OvercastTint, CloudCover));
     const float OriginalSky = FMath::Lerp(0.24f, 1.f, Daylight) * (0.55f + Ambient.GetLuminance());
     const float OvercastSky = FMath::Lerp(0.14f, 1.35f, Daylight);
-    Sky->SetIntensity(InitialSkyIntensity * FMath::Lerp(OriginalSky, OvercastSky, CloudCover));
+    ApplySky(InitialSkyIntensity * FMath::Lerp(OriginalSky, OvercastSky, CloudCover),
+        FMath::Lerp(SkyTint, OvercastTint, CloudCover), Daylight);
     Fog->SetFogDensity(InitialFogDensity * (1.f + 12.f * Haze) * (Weather == 7 ? 2.6f : 1.f) * FogScale);
     Fog->SetFogInscatteringColor(Horizon * FMath::Lerp(0.11f, 0.45f, Daylight));
     UE_LOG(LogTemp, Verbose, TEXT("GTA4 environment weather=%d, hour=%.2f, sun=%.3f, fill=%.3f, sky=%.3f, fog=%.4f"),

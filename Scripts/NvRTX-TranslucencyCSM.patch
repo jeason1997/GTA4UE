@@ -1,0 +1,33 @@
+--- a/Engine/Source/Runtime/Renderer/Private/ShadowSetup.cpp
++++ b/Engine/Source/Runtime/Renderer/Private/ShadowSetup.cpp
+@@ -175,6 +175,12 @@
+ );
+ 
+ /** Can be used to visualize preshadow frustums when the shadowfrustums show flag is enabled. */
++static TAutoConsoleVariable<int32> CVarRTDirectionalTranslucencyCSM(
++    TEXT("r.Shadow.RayTracedDirectional.TranslucencyCSM"),
++    0,
++    TEXT("Also build cascades for forward translucent receivers when deferred directional shadows use ray tracing."),
++    ECVF_RenderThreadSafe);
++
+ static TAutoConsoleVariable<int32> CVarDrawPreshadowFrustum(
+ 	TEXT("r.Shadow.DrawPreshadowFrustums"),
+ 	0,
+@@ -6402,8 +6408,16 @@
+ 					}
+ 				}
+ 
++				// The deferred ray mask contains opaque depths only. Forward translucency
++				// samples the directional cascades bound by LightGridInjection instead.
++				const bool bTranslucentCSM = OcclusionType == ELightOcclusionType::Raytraced &&
++					!bMobile && !ViewFamily.EngineShowFlags.PathTracing && ViewFamily.EngineShowFlags.Translucency &&
++					LightSceneInfo->Proxy->GetLightType() == LightType_Directional &&
++					LightSceneInfo->Proxy->AffectsTranslucentLighting() && !LightSceneInfo->Proxy->UseVirtualShadowMaps() &&
++					CVarRTDirectionalTranslucencyCSM.GetValueOnRenderThread() != 0;
++
+ 				if (OcclusionType != ELightOcclusionType::Shadowmap &&
+-					OcclusionType != ELightOcclusionType::MegaLightsVSM)
++					OcclusionType != ELightOcclusionType::MegaLightsVSM && !bTranslucentCSM)
+ 				{
+ 					continue;
+ 				}
