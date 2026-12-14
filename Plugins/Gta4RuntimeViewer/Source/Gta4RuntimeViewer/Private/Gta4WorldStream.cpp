@@ -391,7 +391,11 @@ bool AGta4WorldStream::TryCommit(const TMap<FIntPoint, FTile>& Desired)
 #include "InputKeyEventArgs.h"
 #include "Gta4GameViewport.h"
 #include "HAL/FileManager.h"
+#include "HAL/IConsoleManager.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Misc/Paths.h"
+#include "Modules/ModuleManager.h"
 #include "UnrealClient.h"
 #include "EngineUtils.h"
 #include "GameFramework/Pawn.h"
@@ -496,6 +500,79 @@ bool FGta4StreamingFlightTest::RunTest(const FString&)
     if (!TestNotNull(TEXT("Runtime streamer"), Streamer) || !TestNotNull(TEXT("Viewer pawn"), Pawn))
     {
         return false;
+    }
+
+    if (FParse::Param(FCommandLine::Get(), TEXT("Gta4TestRealtimePathTracing")))
+    {
+        const auto& Console = IConsoleManager::Get();
+        const auto* Direct = Console.FindConsoleVariable(TEXT("r.SampledLighting.Direct"));
+        const auto* Indirect = Console.FindConsoleVariable(TEXT("r.SampledLighting.Indirect"));
+        const auto* Mode = Console.FindConsoleVariable(TEXT("r.SampledLighting.Indirect.Mode"));
+        const auto* Accumulation = Console.FindConsoleVariable(TEXT("r.SampledLighting.AccumulationMode"));
+        if (!TestTrue(TEXT("NvRTX ReSTIR PT and its realtime denoiser are active"),
+            Direct && Direct->GetBool() && Indirect && Indirect->GetBool() && Mode && Mode->GetInt() == 2 &&
+            Accumulation && !Accumulation->GetBool() && FModuleManager::Get().IsModuleLoaded(TEXT("NRD"))))
+        {
+            return false;
+        }
+
+        FString Screenshot;
+        if (!FParse::Param(FCommandLine::Get(), TEXT("Gta4NoMotionCapture")))
+        {
+            Screenshot = FPaths::ConvertRelativePathToFull(
+                FPaths::ProjectSavedDir() / TEXT("Screenshots/RealtimePathTracingMotion.png"));
+            IFileManager::Get().MakeDirectory(*FPaths::GetPath(Screenshot), true);
+            IFileManager::Get().Delete(*Screenshot, false, false, true);
+        }
+        APlayerController* Controller = World->GetFirstPlayerController();
+        TFunction<bool()> Advance = [
+            this, Stream = TWeakObjectPtr(Streamer), Viewer = TWeakObjectPtr(Pawn),
+            CameraController = TWeakObjectPtr(Controller), Start = Pawn->GetActorLocation(),
+            Travel = Pawn->GetActorForwardVector() * 6000.f, Look = Controller->GetControlRotation(),
+            Deadline = FPlatformTime::Seconds() + 45.0, FlightStart = 0.0, Frames = 0, bCaptured = false, Screenshot
+        ]() mutable
+        {
+            const double Now = FPlatformTime::Seconds();
+            if (!Stream.IsValid() || !Viewer.IsValid() || !CameraController.IsValid() || Now > Deadline)
+            {
+                AddError(TEXT("Realtime path tracing flight did not finish in the loaded world"));
+                return true;
+            }
+            if (Stream->LiveTiles.IsEmpty())
+            {
+                return false;
+            }
+            if (FlightStart == 0.0)
+            {
+                FlightStart = Now;
+            }
+            const double Elapsed = Now - FlightStart;
+            const double Progress = FMath::Min(Elapsed / 7.0, 1.0);
+            Viewer->SetActorLocation(Start + Travel * Progress, false, nullptr, ETeleportType::TeleportPhysics);
+            CameraController->SetControlRotation(Look + FRotator(0, 40 * Progress, 0));
+            ++Frames;
+            if (Elapsed >= 3.0 && !bCaptured && !Screenshot.IsEmpty())
+            {
+                FScreenshotRequest::RequestScreenshot(Screenshot, false, false);
+                bCaptured = true;
+            }
+            if (Progress < 1.0)
+            {
+                return false;
+            }
+            Viewer->SetActorLocation(Start, false, nullptr, ETeleportType::TeleportPhysics);
+            CameraController->SetControlRotation(Look);
+            TestTrue(TEXT("Realtime path tracing rendered multiple moving-camera frames"), Frames >= 20);
+            if (!Screenshot.IsEmpty())
+            {
+                TestTrue(TEXT("Captured a frame during realtime path tracing motion"), IFileManager::Get().FileExists(*Screenshot));
+            }
+            UE_LOG(LogTemp, Display, TEXT("GTA4 ReSTIR PT flight: %d frames in %.2f s (%.1f FPS)"),
+                Frames, Elapsed, Frames / Elapsed);
+            return true;
+        };
+        ADD_LATENT_AUTOMATION_COMMAND(FGta4StreamingFlightStep(MoveTemp(Advance)));
+        return true;
     }
 
     if (UGameUserSettings* Settings = GEngine->GetGameUserSettings())

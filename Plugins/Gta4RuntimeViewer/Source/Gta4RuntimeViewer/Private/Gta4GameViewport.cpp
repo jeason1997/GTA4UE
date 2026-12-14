@@ -69,8 +69,10 @@ struct FOption
     }
 };
 
+constexpr int32 RealtimePathTracingMode = 4;
+
 const TArray<FOption> Options = {
-    {TEXT("Mode"), TEXT("渲染"), {0, 1, 2, 3}, 1, {TEXT("光栅化"), TEXT("软件 Lumen"), TEXT("硬件 Lumen"), TEXT("路径追踪")}},
+    {TEXT("Mode"), TEXT("渲染"), {0, 1, 2, 3, RealtimePathTracingMode}, 1, {TEXT("光栅化"), TEXT("软件 Lumen"), TEXT("硬件 Lumen"), TEXT("路径追踪"), TEXT("实时路径追踪")}},
     {TEXT("Shadows"), TEXT("阴影"), {0, 1, 2}, 1, {TEXT("关闭"), TEXT("光栅化"), TEXT("光线追踪")}},
     {TEXT("Window"), TEXT("窗口模式"), {0, 1, 2}, 2, {TEXT("全屏"), TEXT("无边框"), TEXT("窗口化")}},
     {TEXT("Resolution"), TEXT("分辨率"), {720, 900, 1080, 1440, 2160}, 900, {TEXT("1280 x 720"), TEXT("1600 x 900"), TEXT("1920 x 1080"), TEXT("2560 x 1440"), TEXT("3840 x 2160")}},
@@ -191,6 +193,23 @@ void SetCVar(const TCHAR* Name, int32 Value)
     {
         Variable->Set(Value, ECVF_SetByGameOverride);
     }
+}
+
+FText RealtimePathTracingUnavailable()
+{
+    if (!IConsoleManager::Get().FindConsoleVariable(TEXT("r.SampledLighting.Indirect.Mode")))
+    {
+        return FText::FromString(TEXT("实时路径追踪需要 NvRTX 引擎"));
+    }
+    if (!GRHISupportsRayTracing || !IsRayTracingEnabled() || GMaxRHIShaderPlatform != SP_PCD3D_SM6)
+    {
+        return FText::FromString(TEXT("实时路径追踪需要 DX12、SM6 和硬件光追"));
+    }
+    if (!FModuleManager::Get().IsModuleLoaded(TEXT("NRD")))
+    {
+        return FText::FromString(TEXT("实时路径追踪需要 NVIDIA NRD 降噪插件"));
+    }
+    return FText::GetEmpty();
 }
 
 void SetFogGridOverride(const TCHAR* Name, int32 Value, int32 Minimum)
@@ -391,6 +410,29 @@ public:
         return Status;
     }
 
+    void ApplyRealtimeEditorBudget(bool bEnabled, float RenderScale = 75.f)
+    {
+        const FName Tag(TEXT("Gta4RealtimeEditorBudget"));
+        const auto Override = [bEnabled, Tag](const TCHAR* Name, float Value)
+        {
+            if (IConsoleVariable* Variable = IConsoleManager::Get().FindConsoleVariable(Name))
+            {
+                if (bEnabled)
+                {
+                    Variable->Set(Value, { ECVF_SetByGameOverride, Tag });
+                }
+                else
+                {
+                    Variable->Unset(ECVF_SetByGameOverride, Tag);
+                }
+            }
+        };
+        Override(TEXT("r.Editor.Viewport.OverridePIEScreenPercentage"), 0);
+        Override(TEXT("r.ScreenPercentage"), RenderScale);
+        Override(TEXT("r.Streaming.PoolSize"), 1000);
+        Override(TEXT("r.RayTracing.NumAlwaysResidentLODs"), 0);
+    }
+
     void ApplyNvidia(UGta4GameViewport& Viewport)
     {
         UWorld* World = Viewport.GetWorld();
@@ -400,6 +442,9 @@ public:
         }
         const bool bPathTracing = Viewport.GetEngineShowFlags()->PathTracing;
         const bool bStandalone = World->WorldType != EWorldType::PIE;
+        const int32 Mode = Get(TEXT("Mode"));
+        const bool bUseEditorBudget = !bStandalone && Mode == RealtimePathTracingMode &&
+            RealtimePathTracingUnavailable().IsEmpty();
         const int32 Dlss = Get(TEXT("DLSS"));
         const int32 Frames = Get(TEXT("DLSSFrames"));
         // UE's stock Path Tracer switches the final view to spatial upscaling on the render thread.
@@ -416,15 +461,17 @@ public:
         const bool bSuperResolutionApplied = Gta4NvidiaGraphics::SetSuperResolution(RequestedDlss, Output, Scale);
         const bool bDlssActive = RequestedDlss != 0 && bSuperResolutionApplied;
         bManagedScreenPercentage |= bDlssActive;
-        if (bManagedScreenPercentage)
+        if (bManagedScreenPercentage && !bUseEditorBudget)
         {
             if (IConsoleVariable* ScreenPercentage = IConsoleManager::Get().FindConsoleVariable(TEXT("r.ScreenPercentage")))
             {
                 ScreenPercentage->Set(Scale, ECVF_SetByGameOverride);
             }
         }
+        ApplyRealtimeEditorBudget(bUseEditorBudget, bDlssActive ? Scale : FMath::Min(Scale, 75.f));
         SetCVar(TEXT("r.AntiAliasingMethod"), bDlssActive ? 2 : Get(TEXT("AA")));
-        const bool bRayReconstruction = Get(TEXT("DLSSRayReconstruction")) && Get(TEXT("Mode")) == 2 &&
+        const bool bRayReconstruction = Get(TEXT("DLSSRayReconstruction")) &&
+            (Mode == 2 || (Mode == RealtimePathTracingMode && RealtimePathTracingUnavailable().IsEmpty())) &&
             GRHISupportsRayTracing && IsRayTracingEnabled() && bDlssActive;
         const bool bRayReconstructionApplied = Gta4NvidiaGraphics::SetRayReconstruction(bRayReconstruction);
         const bool bFramesApplied = Gta4NvidiaGraphics::SetFrameGeneration(RequestedFrames);
@@ -629,26 +676,40 @@ public:
         Draft[TEXT("Hour")] = FMath::FloorToInt(DraftHour);
         RestoreEnvironment(Viewport);
         int32 Mode = Get(TEXT("Mode"));
+        const FText RealtimeUnavailable = Mode == RealtimePathTracingMode ? RealtimePathTracingUnavailable() : FText::GetEmpty();
         int32 Shadows = Get(TEXT("Shadows"));
         const IConsoleVariable* PathTracing = IConsoleManager::Get().FindConsoleVariable(TEXT("r.PathTracing"));
         const bool bRayTracing = GRHISupportsRayTracing && IsRayTracingEnabled();
         const bool bMissingSupport = ((Mode >= 2 || Shadows == 2) && !bRayTracing)
-            || (Mode == 3 && (!PathTracing || PathTracing->GetInt() == 0));
+            || (Mode == 3 && (!PathTracing || PathTracing->GetInt() == 0))
+            || !RealtimeUnavailable.IsEmpty();
         if (bMissingSupport)
         {
             Mode = Mode >= 2 ? 1 : Mode;
             Shadows = Shadows == 2 ? 1 : Shadows;
         }
+        const bool bRealtimePathTracing = Mode == RealtimePathTracingMode;
         Viewport.GetEngineShowFlags()->SetPathTracing(Mode == 3);
-        Viewport.GetEngineShowFlags()->SetDynamicShadows(Mode == 3 || Shadows != 0);
+        Viewport.GetEngineShowFlags()->SetDynamicShadows(Mode == 3 || bRealtimePathTracing || Shadows != 0);
         SetCVar(TEXT("r.DynamicGlobalIlluminationMethod"), Mode == 0 ? 0 : 1);
         SetCVar(TEXT("r.ReflectionMethod"), Get(TEXT("Reflections")) ? (Mode == 0 ? 2 : 1) : 0);
         // The Jersey streaming tiles exceed the engine's 400 MiB geometry pool.
         SetCVar(TEXT("r.RayTracing.ResidentGeometryMemoryPoolSizeInMB"), 768);
-        SetCVar(TEXT("r.Lumen.HardwareRayTracing"), Mode == 2);
+        SetCVar(TEXT("r.Lumen.HardwareRayTracing"), Mode == 2 || bRealtimePathTracing);
+        // NvRTX ReSTIR PT runs in the deferred view and denoises each frame with temporal history.
+        SetCVar(TEXT("r.SampledLighting.Direct"), bRealtimePathTracing);
+        SetCVar(TEXT("r.SampledLighting.Indirect"), bRealtimePathTracing);
+        if (bRealtimePathTracing)
+        {
+            SetCVar(TEXT("r.SampledLighting.Indirect.Mode"), 2);
+            SetCVar(TEXT("r.SampledLighting.Indirect.MultiBounceWithLumen"), 0);
+            SetCVar(TEXT("r.SampledLighting.Indirect.FallbackLightingEval"), 0);
+            SetCVar(TEXT("r.SampledLighting.AccumulationMode"), 0);
+            SetCVar(TEXT("r.SampledLighting.Denoiser"), 2);
+        }
         SetCVar(TEXT("r.RayTracing.Shadows"), Shadows == 2);
         const int32 AO = Get(TEXT("AO"));
-        const bool bSSAO = AO == 1 && Mode != 3;
+        const bool bSSAO = AO == 1 && Mode != 3 && !bRealtimePathTracing;
         const bool bRTAO = AO == 2 && Mode == 0 && bRayTracing;
         Viewport.GetEngineShowFlags()->SetAmbientOcclusion(bSSAO || bRTAO);
         SetCVar(TEXT("r.Lumen.ScreenProbeGather.ShortRangeAO"), 0);
@@ -694,7 +755,7 @@ public:
             bPreviewChanges = false;
         }
 
-        Status = bMissingSupport
+        Status = !RealtimeUnavailable.IsEmpty() ? RealtimeUnavailable : bMissingSupport
             ? FText::FromString(TEXT("当前无法启用光线追踪，本次使用兼容模式。请确认显卡支持并重启引擎。"))
             : !Save ? (bPreviewChanges ? FText::FromString(TEXT("正在预览，应用后保存")) : FText::GetEmpty())
             : InEditor
@@ -1044,7 +1105,7 @@ private:
         const bool bLumen = Mode == 1 || Mode == 2;
         const bool bRayTracing = GRHISupportsRayTracing && IsRayTracingEnabled();
         const bool bAO = Key == TEXT("AO") || Key.StartsWith(TEXT("SSAO")) || Key.StartsWith(TEXT("RTAO"));
-        if (bAO && Mode == 3)
+        if (bAO && (Mode == 3 || Mode == RealtimePathTracingMode))
         {
             return FText::FromString(TEXT("路径追踪直接计算遮蔽"));
         }
@@ -1090,7 +1151,7 @@ private:
             return FText::FromString(TEXT("需要光栅化模式并开启反射"));
         }
         if ((Key == TEXT("ShadowBias") || Key == TEXT("ShadowSlopeBias")) &&
-            (Mode == 3 || State->Get(TEXT("Shadows")) != 1))
+            (Mode == 3 || Mode == RealtimePathTracingMode || State->Get(TEXT("Shadows")) != 1))
         {
             return FText::FromString(TEXT("仅光栅化阴影使用此偏差"));
         }
@@ -1108,6 +1169,10 @@ private:
         }
         if ((Key == TEXT("Mode") && Value >= 2) || (Key == TEXT("Shadows") && Value == 2))
         {
+            if (Key == TEXT("Mode") && Value == RealtimePathTracingMode)
+            {
+                return RealtimePathTracingUnavailable();
+            }
             if (!bRayTracing)
             {
                 return FText::FromString(TEXT("需要可用的硬件光追"));
@@ -1118,7 +1183,7 @@ private:
                 return FText::FromString(TEXT("当前项目未启用路径追踪着色器"));
             }
         }
-        if (Mode == 3 && (Key == TEXT("Shadows") || Key == TEXT("Reflections")))
+        if ((Mode == 3 || Mode == RealtimePathTracingMode) && (Key == TEXT("Shadows") || Key == TEXT("Reflections")))
         {
             return FText::FromString(TEXT("路径追踪直接计算阴影和反射"));
         }
@@ -1151,9 +1216,9 @@ private:
         }
         if (Key == TEXT("DLSSRayReconstruction"))
         {
-            if (Mode != 2 || !bRayTracing)
+            if ((Mode != 2 && Mode != RealtimePathTracingMode) || !bRayTracing)
             {
-                return FText::FromString(TEXT("需要硬件 Lumen 和可用的硬件光追"));
+                return FText::FromString(TEXT("需要硬件 Lumen 或实时路径追踪"));
             }
             if (!Gta4NvidiaGraphics::SupportsRayReconstruction())
             {
@@ -1236,6 +1301,12 @@ private:
         {
             TArray<FChoice> Available = AllChoices.FilterByPredicate([this, Item](const FChoice& Choice)
             {
+#if PLATFORM_WINDOWS
+                if (FCString::Strcmp(Item->Key, TEXT("Mode")) == 0 && *Choice == RealtimePathTracingMode)
+                {
+                    return true;
+                }
+#endif
                 return Unavailable(*Item, *Choice).IsEmpty();
             });
             if (*Values == Available)
@@ -1264,7 +1335,13 @@ private:
             })
             .OnGenerateWidget_Lambda([this, Item, Values](FChoice Value)
             {
-                TSharedRef<STextBlock> Label = SNew(STextBlock).Text(ValueLabel(*Item, *Value))
+                FText ChoiceLabel = ValueLabel(*Item, *Value);
+                if (FCString::Strcmp(Item->Key, TEXT("Mode")) == 0 && *Value == RealtimePathTracingMode &&
+                    !RealtimePathTracingUnavailable().IsEmpty())
+                {
+                    ChoiceLabel = FText::FromString(TEXT("实时路径追踪（不可用）"));
+                }
+                TSharedRef<STextBlock> Label = SNew(STextBlock).Text(ChoiceLabel)
                     .ShadowOffset(FVector2D(1, 1)).ShadowColorAndOpacity(FLinearColor::Black);
 #if PLATFORM_IOS
                 Label->SetFont(TAttribute<FSlateFontInfo>::CreateLambda([this] { return MobileMenuFont(); }));
@@ -1588,6 +1665,10 @@ void UGta4GameViewport::DetachViewportClient()
     {
         Gta4NvidiaGraphics::SetRayReconstruction(false);
     }
+    if (Graphics)
+    {
+        Graphics->ApplyRealtimeEditorBudget(false);
+    }
     Super::DetachViewportClient();
 }
 
@@ -1742,7 +1823,8 @@ bool FGta4RuntimeGraphicsTest::RunTest(const FString&)
             TestEqual(TEXT("Unsupported RTAO choices are excluded"),
                 Menu->Unavailable(Options[15], 2).IsEmpty(), Mode == 0 && bWorldSupportsRTAO);
             TestEqual(TEXT("Raster shadow bias is available only for raster shadows"),
-                Menu->Unavailable(Options[77], 0).IsEmpty(), Mode != 3 && Client->Graphics->Get(TEXT("Shadows")) == 1);
+                Menu->Unavailable(Options[77], 0).IsEmpty(),
+                Mode != 3 && Mode != RealtimePathTracingMode && Client->Graphics->Get(TEXT("Shadows")) == 1);
         }
         if (ScreenshotPage == 4)
         {
