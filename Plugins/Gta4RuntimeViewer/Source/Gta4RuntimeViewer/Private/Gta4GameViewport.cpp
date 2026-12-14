@@ -161,6 +161,13 @@ const TArray<FOption> Options = {
     {TEXT("WeatherFogDensity"), TEXT("雾浓度"), {0}, 100, {}, 400, TEXT("%")},
     {TEXT("FOV"), TEXT("视野角（FOV）"), {30}, 60, {}, 120, TEXT("°")},
     {TEXT("DLSSRayReconstruction"), TEXT("DLSS 光线重构"), {0, 1}, 0, {TEXT("关闭"), TEXT("开启")}},
+    {TEXT("ExposureMode"), TEXT("曝光模式"), {0, 1, 2}, 0, {TEXT("手动"), TEXT("自动（基础）"), TEXT("自动（直方图）")}},
+    {TEXT("ExposureMin"), TEXT("最低曝光值"), {-100}, -40, {}, 199, TEXT(" EV100"), 10},
+    {TEXT("ExposureMax"), TEXT("最高曝光值"), {-99}, 80, {}, 200, TEXT(" EV100"), 10},
+    {TEXT("ExposureUp"), TEXT("暗处到亮处适应速度"), {1}, 30, {}, 200, TEXT(" EV/s"), 10},
+    {TEXT("ExposureDown"), TEXT("亮处到暗处适应速度"), {1}, 10, {}, 200, TEXT(" EV/s"), 10},
+    {TEXT("HistogramLow"), TEXT("直方图低百分位"), {1}, 10, {}, 98, TEXT("%"), 1},
+    {TEXT("HistogramHigh"), TEXT("直方图高百分位"), {2}, 90, {}, 99, TEXT("%"), 1},
 };
 
 constexpr const TCHAR* Section = TEXT("GTAIV.Graphics");
@@ -226,6 +233,7 @@ public:
         SavedResolution = Get(TEXT("Resolution"));
         SavedWindowMode = Get(TEXT("Window"));
         bPreviewChanges = false;
+        ValidateExposureRanges(FStringView());
         float SavedHour = DraftHour;
         if (LocalSettings.GetFloat(Section, TEXT("TimeOfDay"), SavedHour) && FMath::IsFinite(SavedHour))
         {
@@ -244,6 +252,26 @@ public:
         Draft.FindChecked(TEXT("Mode")) = 0;
 #endif
         DraftHour = Get(TEXT("Hour"));
+    }
+
+    void ValidateExposureRanges(FStringView Changed)
+    {
+        const auto Order = [this, Changed](const TCHAR* Low, const TCHAR* High)
+        {
+            if (Get(Low) >= Get(High))
+            {
+                if (Changed == High)
+                {
+                    Draft[Low] = Get(High) - 1;
+                }
+                else
+                {
+                    Draft[High] = Get(Low) + 1;
+                }
+            }
+        };
+        Order(TEXT("ExposureMin"), TEXT("ExposureMax"));
+        Order(TEXT("HistogramLow"), TEXT("HistogramHigh"));
     }
 
     int32 Get(const TCHAR* Key) const { return Draft.FindChecked(Key); }
@@ -515,6 +543,29 @@ public:
             Post.ScreenSpaceReflectionQuality = Get(TEXT("SSRQuality"));
             Post.bOverride_ScreenSpaceReflectionMaxRoughness = true;
             Post.ScreenSpaceReflectionMaxRoughness = Get(TEXT("SSRRoughness")) / 100.f;
+            const int32 ExposureMode = Get(TEXT("ExposureMode"));
+            Post.bOverride_AutoExposureMethod = true;
+            Post.AutoExposureMethod = ExposureMode == 0 ? AEM_Manual : (ExposureMode == 1 ? AEM_Basic : AEM_Histogram);
+            Post.bOverride_AutoExposureApplyPhysicalCameraExposure = true;
+            Post.AutoExposureApplyPhysicalCameraExposure = false;
+            static const IConsoleVariable* ExtendedRange = IConsoleManager::Get().FindConsoleVariable(
+                TEXT("r.DefaultFeature.AutoExposure.ExtendDefaultLuminanceRange"));
+            const auto Brightness = [](float EV)
+            {
+                return ExtendedRange && ExtendedRange->GetInt() ? EV : FMath::Exp2(EV);
+            };
+            Post.bOverride_AutoExposureMinBrightness = true;
+            Post.AutoExposureMinBrightness = Brightness(Get(TEXT("ExposureMin")) / 10.f);
+            Post.bOverride_AutoExposureMaxBrightness = true;
+            Post.AutoExposureMaxBrightness = Brightness(Get(TEXT("ExposureMax")) / 10.f);
+            Post.bOverride_AutoExposureSpeedUp = true;
+            Post.AutoExposureSpeedUp = Get(TEXT("ExposureUp")) / 10.f;
+            Post.bOverride_AutoExposureSpeedDown = true;
+            Post.AutoExposureSpeedDown = Get(TEXT("ExposureDown")) / 10.f;
+            Post.bOverride_AutoExposureLowPercent = true;
+            Post.AutoExposureLowPercent = Get(TEXT("HistogramLow"));
+            Post.bOverride_AutoExposureHighPercent = true;
+            Post.AutoExposureHighPercent = Get(TEXT("HistogramHigh"));
             Post.bOverride_AutoExposureBias = true;
             Post.AutoExposureBias = Get(TEXT("ExposureBias")) / 10.f;
             Post.bOverride_LensFlareThreshold = true;
@@ -707,6 +758,7 @@ public:
             {1, {77, 78, 76}},
             {15, {62, 29, 30, 55, 31, 32, 33, 34, 35, 36, 37, 38, 63, 39, 40, 41, 56, 57, 58}},
             {16, {68, 69, 70, 46, 48, 60, 65, 66}},
+            {71, {86, 87, 88, 89, 90, 91, 92}},
             {17, {50}}, {18, {51, 72, 73}}, {19, {52, 74, 75}},
             {20, {53, 54}}, {21, {79, 80}}, {24, {83}},
         };
@@ -980,6 +1032,15 @@ private:
         }
 #endif
         const int32 Mode = State->Get(TEXT("Mode"));
+        if (Key.StartsWith(TEXT("Histogram")) && State->Get(TEXT("ExposureMode")) != 2)
+        {
+            return FText::FromString(TEXT("请选择自动（直方图）模式"));
+        }
+        if ((Key == TEXT("ExposureMin") || Key == TEXT("ExposureMax") ||
+             Key == TEXT("ExposureUp") || Key == TEXT("ExposureDown")) && !State->Get(TEXT("ExposureMode")))
+        {
+            return FText::FromString(TEXT("请选择自动曝光模式"));
+        }
         const bool bLumen = Mode == 1 || Mode == 2;
         const bool bRayTracing = GRHISupportsRayTracing && IsRayTracingEnabled();
         const bool bAO = Key == TEXT("AO") || Key.StartsWith(TEXT("SSAO")) || Key.StartsWith(TEXT("RTAO"));
@@ -1285,6 +1346,7 @@ private:
                     .OnValueChanged_Lambda([this, Item, Scale](float Value)
                     {
                         State->Draft[Item->Key] = FMath::Clamp(FMath::RoundToInt(Value * Scale), Item->Values[0], Item->Maximum);
+                        State->ValidateExposureRanges(Item->Key);
                         State->MarkPreview();
                         bQueuedPreview = true;
                     })
