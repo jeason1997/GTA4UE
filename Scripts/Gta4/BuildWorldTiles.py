@@ -18,9 +18,10 @@ from Transforms import multiply, rotate, wpl_rotation
 
 
 class Sources:
-    def __init__(self, root, index):
+    def __init__(self, root, index, *, materials_only=False):
         self.root = root
         self.index = index
+        self.materials_only = materials_only
 
     @lru_cache(maxsize=48)
     def archive(self, path):
@@ -39,8 +40,9 @@ class Sources:
         for ref in ordered:
             try:
                 source = self.archive(ref["archive"]).read(ref["entry"])
-                meshes, materials, embedded = drawable(source, Path(ref["entry"]).suffix, int(hash_value, 16))
-                if not any(m["indices"] for m in meshes):
+                meshes, materials, embedded = drawable(source, Path(ref["entry"]).suffix, int(hash_value, 16),
+                                                      materials_only=self.materials_only)
+                if not any(m["index_count" if self.materials_only else "indices"] for m in meshes):
                     raise ValueError("Drawable has no indexed triangles")
                 return meshes, materials, embedded, ref["archive"]
             except (ValueError, KeyError, IndexError, struct.error, zlib.error) as exc:
@@ -260,6 +262,7 @@ def main():
     parser.add_argument("--tile-size", type=int, default=512)
     parser.add_argument("--detail", action="store_true")
     parser.add_argument("--cell", type=int, nargs=2, action="append")
+    parser.add_argument("--source-revision", help="Invalidate cached tiles when original files or converter change")
     parser.add_argument("--autopbr-associations", type=Path)
     args = parser.parse_args()
     if args.autopbr_associations and not args.detail:
@@ -284,13 +287,18 @@ def main():
             serialized = json.dumps(placements, separators=(",", ":"), sort_keys=True)
             interior_checksum = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
         if receipt.is_file():
-            previous = json.loads(receipt.read_text(encoding="utf-8"))
-            tile = previous["tile"]
-            if (tile.get("separateSurfaceDecals") and tile["records"] == len(placements) and tile["origin"] == list(origin)
+            try:
+                previous = json.loads(receipt.read_text(encoding="utf-8"))
+                tile = previous["tile"]
+            except (ValueError, KeyError, TypeError):
+                tile = {}
+            if (tile.get("separateSurfaceDecals") and tile.get("records") == len(placements) and tile.get("origin") == list(origin)
+                    and (not args.source_revision or tile.get("sourceRevision") == args.source_revision)
                     and (not args.detail or tile.get("materialMaps") is True)
                     and tile.get("autoPbrAssociationsSha256") == autopbr_hash
                     and tile.get("interiorChecksum") == interior_checksum
-                    and (tile["file"] is None or (args.output / tile["file"]).is_file())):
+                    and (tile["file"] is None or ((args.output / tile["file"]).is_file()
+                         and (args.output / tile["file"]).stat().st_size == tile.get("bytes")))):
                 report["tiles"].append(tile)
                 errors.update(previous["errors"])
                 continue
@@ -308,11 +316,17 @@ def main():
                 "cell": [x, y], "records": len(placements), "coverage": dict(counts)}
         if args.detail:
             tile["materialMaps"] = True
+        if filename:
+            tile["bytes"] = (args.output / filename).stat().st_size
+        if args.source_revision:
+            tile["sourceRevision"] = args.source_revision
         if autopbr_hash:
             tile["autoPbrAssociationsSha256"] = autopbr_hash
         if interior_checksum:
             tile["interiorChecksum"] = interior_checksum
-        receipt.write_text(json.dumps({"tile": tile, "errors": tile_errors}), encoding="utf-8")
+        pending = receipt.with_suffix(".json.tmp")
+        pending.write_text(json.dumps({"tile": tile, "errors": tile_errors}), encoding="utf-8")
+        pending.replace(receipt)
         report["tiles"].append(tile)
         errors.update(tile_errors)
         print(f"{name}: {dict(counts)}", flush=True)

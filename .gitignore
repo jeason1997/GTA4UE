@@ -24,3 +24,5 @@ __pycache__/
 # Imported GTA IV data and locally generated Unreal assets.
 /Content/*
 !/Content/Python/
+
+/sideloadlydaemon.log

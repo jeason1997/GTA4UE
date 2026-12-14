@@ -1,19 +1,53 @@
 # GTA4UE
 
-GTA IV 自由城的 UE 5.8 阅览项目。全城入口为 [`Scripts/PreviewGta4World.ps1`](Scripts/PreviewGta4World.ps1)，直接读取本机原版游戏档案。查看[自由城阅览器](#自由城阅览器)可了解后台导入、离屏截图和自由视角操作。
+GTA IV 自由城的 UE 5.8 阅览项目。用 [RebuildWorld.py](Scripts/Gta4/RebuildWorld.py) 从本机原版游戏档案生成运行时关卡。查看[自由城阅览器](#自由城阅览器)了解预览和自由视角操作。
 
 ## 从源码开始
 
 仓库保留 UE 项目配置、运行时插件和导入工具。地图、纹理、生成的 UE 关卡和构建缓存由本地游戏档案及工具生成。干净检出时，默认配置指向的 Jersey 样区关卡还未生成。
 
-准备 UE 5.8、Visual Studio 2022 的 C++ 工具链与 Windows SDK、本机的 GTA IV Complete Edition，以及 Python。先编译插件，再用单模型预览验证本地环境。下面的路径应分别指向包含 `Engine` 的引擎目录，以及包含 `GTAIV.exe`、`pc` 和 `common` 的游戏目录。
+Windows 下准备已编译的 UE 5.8 编辑器、Visual Studio C++ 工具链、Windows SDK、GTA IV Complete Edition 和 Python 3.11 或更高版本。实时路径追踪需要支持 DX12、SM6 和硬件光追的显卡，以及带 NRD 的 NvRTX 引擎。仓库使用通用的 5.8 引擎关联，源码版引擎通过路径指定。
+
+在项目根目录打开 PowerShell，关闭正在使用本项目的 UE 编辑器。第一次先安装 Python 依赖，并把下面两个路径换成本机目录。
+
+```powershell
+python -m pip install Pillow cryptography
+$engine = 'F:/GTA4MAP/NvRTX-5.8-build'
+$game = 'D:/SteamLibrary/steamapps/common/Grand Theft Auto IV/GTAIV'
+python Scripts/Gta4/RebuildWorld.py --engine "$engine" --game "$game"
+```
+
+默认命令编译运行时模块，建立地图索引，转换水面、道路依赖、远景和近景，按区块导入 UE，生成沥青湿度绑定及昼夜天气，最后保存并重开两个关卡。固定地图 `JerseyViewerPilot` 仅放置 Jersey 街道区块。默认地图 `JerseyStreamingPilot` 使用全城流送目录，出生点在游乐园。两者共用 V3 近景资产，不需要复制旧的 Jersey 试验目录。源文件及生成的资产留在本机。
+
+日志在 `Saved/RebuildLogs`，区块进度在 `Saved/Gta4WorldV3/Prepared`。中断后重新执行原命令即可，已验证的区块可以复用。引擎、转换器或游戏输入变更时可能会使整批缓存失效。生成进程使用 NullRHI 并停用可选的 DLSS 和 Streamline 插件。如目录中已有 `HoldBatchImport`，脚本不会覆盖暂停中的世界，请用新的检出目录重建。
+
+```powershell
+# 只检查已生成的资产、源清单和 SHA-256 校验值
+python Scripts/Gta4/RebuildWorld.py --engine "$engine" --game "$game" --check
+# 在另一个空检出中仅构建 Jersey、游乐园及其西侧地面共三个区块，检查时同时传 --sample --check
+python Scripts/Gta4/RebuildWorld.py --engine "$engine" --game "$game" --sample
+# 在支持实时路径追踪的 NvRTX 环境中重建并执行离屏飞行测试
+python Scripts/Gta4/RebuildWorld.py --engine "$engine" --game "$game" --sample --test-rt
+# 仅迁移旧版贴花，先备份到 Saved/Gta4WorldV3/BeforeSurfaceDecals
+python Scripts/Gta4/RebuildWorld.py --engine "$engine" --game "$game" --migrate
+```
+
+旧缓存迁移按区块和原始着色器区分用途。旧网格若已将贴花和普通透明面合并到同一个材质槽，迁移会跳过该槽。全量重建时会将它们拆开。旧版试验用的特殊材质、手工调光及外部 NVIDIA 插件不随重建脚本分发。
+
+可用下面的命令直接指定引擎，避免 Windows 文件关联指向另一套 UE。若引擎内的 DLSS 插件只有源码、缺少二进制模块，可在启动时追加 `-DisablePlugins=DLSS,StreamlineDLSSG,StreamlineCore,StreamlineNGXCommon,StreamlineReflex`。
+
+```powershell
+& "$engine/Engine/Binaries/Win64/UnrealEditor.exe" (Resolve-Path GTA4UE.uproject).Path -game
+```
+
+### 单独预览原版资源
 
 ```powershell
 $engine = 'F:/Epic Games/UE_5.8'
 $game = 'D:/SteamLibrary/steamapps/common/Grand Theft Auto IV/GTAIV'
 $project = (Resolve-Path GTA4UE.uproject).Path
 python -m pip install Pillow cryptography
-& "$engine/Engine/Build/BatchFiles/Build.bat" UnrealEditor Win64 Development "-Project=$project" -BuildPlugin=Gta4RuntimeViewer -NoHotReload
+& "$engine/Engine/Build/BatchFiles/Build.bat" UnrealEditor Win64 Development "-Project=$project" -NoHotReload
 $env:UE_GTA4_GAME_ROOT = $game
 & Scripts/PreviewGta4.ps1 -EngineRoot $engine -GameRoot $game
 ```
@@ -24,7 +58,7 @@ $env:UE_GTA4_GAME_ROOT = $game
 & Scripts/PreviewGta4World.ps1 -EngineRoot $engine -GameRoot $game -Stage Overview
 ```
 
-上面两条预览命令分别生成单模型和全图远景。运行时 **JerseyStreamingPilot** 还需要准备好的 Jersey 近景缓存并重新导出关卡，见下文。仓库目前没有把这一步从空目录自动跑完的入口。
+上面两条预览命令分别生成单模型和全图远景。需要完整的运行时地图时使用前面的重建命令。
 
 ### 可选的 AutoPBR
 
@@ -118,7 +152,7 @@ WorldViewer.start()
 & Scripts/ImportMap.ps1 -WorldRoot Saved/Gta4JerseyMaterialPilot -WorldView jerseylevel -WorldCachedOnly -WorldRenderMode lumenhardware
 ```
 
-固定区块试验关卡保存在 `Content/Maps/JerseyViewerPilot.umap`。运行时动态试验关卡是 `Content/Maps/JerseyStreamingPilot.umap`，由相同命令将 `-WorldView jerseylevel` 改为 `-WorldView jerseystream` 生成。运行时关卡使用原始 LOD 关系约束道路区块的交接，并在远离时卸载。全城动态导入等待试验区验收。
+这条旧命令依赖已有的试验缓存。将 `-WorldView jerseylevel` 改为 `-WorldView jerseystream` 可生成局部流送试验关卡。它与全城重建共用输出路径，会覆盖 `Content/Maps/JerseyStreamingPilot.umap`。运行时关卡使用原始 LOD 关系约束道路区块的交接，并在远离时卸载。
 
 打开 `JerseyStreamingPilot` 后点 **Play**，区块流送器会按玩家位置加载街景。该关卡打开时只放置环境和出生点等启动所需的对象。
 

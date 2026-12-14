@@ -104,6 +104,8 @@ def mesh_info(resource, offset, material):
     index_count, _, vertex_count, primitive = resource.fields(offset + 44, "IIHH")
     if primitive != 3 or index_count % 3:
         raise ValueError(f"Unsupported drawable primitive {primitive} at {offset:#x}")
+    if getattr(resource, "materials_only", False):
+        return {"material": material, "index_count": index_count, "vertices": []}
     stride, = resource.fields(vertex_buffer + 12, "I")
     declaration = resource.pointer(vertex_buffer + 16)
     usage, _, _, _, types = resource.fields(declaration, "IHBBQ")
@@ -239,8 +241,9 @@ def dictionary_drawables(resource):
     return {resource.fields(table + 4 * i, "I")[0]: entry for i, entry in enumerate(entries)}
 
 
-def drawable(data, extension=".wdr", hash_value=None):
+def drawable(data, extension=".wdr", hash_value=None, *, materials_only=False):
     resource = Resource(data, FRAGMENT if extension == ".wft" else DRAWABLE)
+    resource.materials_only = materials_only
     if extension == ".wdr":
         root = 0
     elif extension == ".wft":

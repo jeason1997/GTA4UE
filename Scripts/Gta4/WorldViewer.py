@@ -25,6 +25,7 @@ VIEWER_TAG = ue.Name("Gta4WorldViewer")
 GRAPHICS_PATH = PROJECT / "Saved" / "Config" / "Gta4Graphics.json"
 SESSION = None
 PERSISTENT_ACTORS = False
+REBUILD_WORLD = os.environ.get("UE_GTA4_REBUILD_WORLD") == "1"
 REGIONAL_VIEWS = {
     "street": ((190, 615, 102), (103, 648, 37), "ManhattanStreet.png"),
     "east": ((914, -525, 107), (844, -446, 19), "EastStreet.png"),
@@ -222,7 +223,10 @@ def prepare_mesh(tile):
     name = tile["name"]
     package = mesh_package(name)
     source = tile["path"]
-    if ue.EditorAssetLibrary.does_asset_exist(package) and (
+    force_import = REBUILD_WORLD and name in os.environ.get("UE_GTA4_PREPARE_NAMES", "").split(",")
+    if name.startswith("WaterSurface") and os.environ.get("UE_GTA4_FORCE_WATER") == "1":
+        force_import = True
+    if not force_import and ue.EditorAssetLibrary.does_asset_exist(package) and (
             not name.startswith("detail_") or detail_receipt_matches(tile)):
         if name.endswith("_decal_material_pilot"):
             bind_pilot_vertex_alpha(ue.load_asset(package), source_mesh_summary(source)[3])
@@ -871,7 +875,7 @@ def save_jersey_catalog(viewer, position):
     selected = set()
     for cell, variants in viewer.tiles.items():
         origin = ue_location(next(iter(variants.values()))["origin"])
-        if math.hypot(origin.x - position.x, origin.y - position.y) > viewer.tile_size * 280:
+        if not REBUILD_WORLD and math.hypot(origin.x - position.x, origin.y - position.y) > viewer.tile_size * 280:
             continue
         data = ue.Gta4StreamCell()
         data.set_editor_property("cell", ue.IntPoint(*cell))
@@ -897,13 +901,15 @@ def save_jersey_catalog(viewer, position):
         link.set_editor_property("anchor", ue_location((road_x, road_y, 0)))
         links.append(link)
 
-    for name in ("M_Gta4Preview", "M_Gta4MaskedPreview", "M_Gta4TranslucentVertexAlphaPreview"):
+    for name in ("M_Gta4Preview", "M_Gta4MaskedPreview", "M_Gta4TranslucentVertexAlphaPreview", "M_Gta4SurfaceGrime"):
         package = f"/Game/Gta4Source/{name}"
         if ue.EditorAssetLibrary.does_asset_exist(package):
             configure_preview_nanite(ue.load_asset(package))
     configure_preview_nanite(material((0.26, 0.26, 0.26)))
 
     asset.set_editor_property("cell_size", viewer.tile_size * 100)
+    if REBUILD_WORLD and selected != set(viewer.tiles):
+        raise RuntimeError("Incomplete streaming catalog")
     asset.set_editor_property("cells", cells)
     asset.set_editor_property("surface_links", links)
     if not ue.EditorAssetLibrary.save_loaded_asset(asset):
@@ -1029,6 +1035,9 @@ def bind_weather_surfaces(viewer, root):
     )
     bound = 0
     for tile, slots in json.loads(metadata.read_text(encoding="utf-8")).items():
+        # Full rebuilds bind wetness in each import process to bound peak memory.
+        if not slots or (REBUILD_WORLD and tile not in viewer.packages):
+            continue
         mesh = ue.load_asset(viewer.packages[tile])
         instances = {slot.material_interface.get_name().casefold(): slot.material_interface
                      for slot in mesh.get_editor_property("static_materials") if slot.material_interface}
@@ -1124,22 +1133,44 @@ def export_jersey_level(root, streaming=False):
     global PERSISTENT_ACTORS
     destination = "/Game/Maps/JerseyStreamingPilot" if streaming else "/Game/Maps/JerseyViewerPilot"
     camera, focus, _ = GROUND_VIEWS["jerseyground"]
+    if streaming and REBUILD_WORLD:
+        # Match the Funland street start in the runtime map.
+        camera = (1037.875, -566.04767, 16.77074)
+        focus = (1042.054, -575.132, 17.9455)
     position, target = ue_location(camera), ue_location(focus)
     ue.EditorLoadingAndSavingUtils.new_blank_map(False)
     PERSISTENT_ACTORS = True
     try:
         viewer = EditorWorldViewer(root)
         viewer.bind_existing()
+        if REBUILD_WORLD:
+            if (root / "sample.flag").exists():
+                # The sample deliberately omits links to cells outside its footprint.
+                viewer.surface_dependencies = [edge for edge in viewer.surface_dependencies
+                                               if tuple(edge[2:4]) in viewer.tiles]
+            missing = {tile["name"] for variants in viewer.tiles.values() for tile in variants.values()} - viewer.packages.keys()
+            if missing or not viewer.water:
+                raise RuntimeError(f"Missing prepared tiles or water: {sorted(missing)}")
         focus_cell = tuple(math.floor(value / viewer.tile_size) for value in focus[:2])
         if streaming:
-            near_tile = viewer.select(position, available_only=True, radius=1.8).get(focus_cell)
+            near_tile = (viewer.tiles.get(focus_cell, {}).get("detail") if REBUILD_WORLD else
+                         viewer.select(position, available_only=True, radius=1.8).get(focus_cell))
             if not near_tile or not near_tile["name"].startswith("detail_"):
                 raise RuntimeError("The Jersey streaming catalog is missing the street detail mesh")
             streamer = spawn(ue.Gta4WorldStream, "Jersey runtime streaming")
             streamer.set_editor_property("catalog", save_jersey_catalog(viewer, position))
             streamer.set_editor_property("visible_cell_radius", 2.4)
         else:
-            viewer.refresh(position, limit=len(viewer.tiles), radius=1.8)
+            # The fixed map only needs the Jersey street. Loading an entire
+            # neighbourhood of high-detail meshes can exhaust commandlet memory.
+            if REBUILD_WORLD:
+                tile = viewer.tiles[focus_cell]["detail"]
+                mesh = ue.load_asset(viewer.packages[tile["name"]])
+                actor = spawn(ue.StaticMeshActor, tile["name"], ue_location(tile["origin"]))
+                actor.static_mesh_component.set_static_mesh(mesh)
+                viewer.visible[focus_cell] = tile["name"], actor
+            else:
+                viewer.refresh(position, limit=len(viewer.tiles), radius=1.8)
             if not viewer.visible.get(focus_cell, ("",))[0].startswith("detail_"):
                 raise RuntimeError("The repaired Jersey detail mesh is missing")
             for _, actor in viewer.visible.values():
@@ -1150,7 +1181,13 @@ def export_jersey_level(root, streaming=False):
             if streaming:
                 ue.Gta4ViewerGameMode.hide_actor_in_editor_at_startup(viewer.water)
         viewer.lights[0].light_component.set_intensity(8.0)
-        add_timecycle_environment(viewer, sky, fog, atmosphere, bind_weather_surfaces(viewer, root))
+        if REBUILD_WORLD:
+            weather = ue.load_asset(f"{CACHE_ROOT}/MPC_Gta4WeatherSurfaces")
+            if not weather:
+                raise RuntimeError("Missing weather collection")
+        else:
+            weather = bind_weather_surfaces(viewer, root)
+        add_timecycle_environment(viewer, sky, fog, atmosphere, weather)
         post = spawn(ue.PostProcessVolume, "Jersey daylight exposure")
         post.set_editor_property("unbound", True)
         settings = post.get_editor_property("settings")
@@ -1408,6 +1445,8 @@ if __name__ == "__main__":
         ue.EditorLoadingAndSavingUtils.new_blank_map(False)
         viewer = EditorWorldViewer(root)
         viewer.prepare(names=names)
+        if REBUILD_WORLD:
+            bind_weather_surfaces(viewer, root)
         if names != set(viewer.packages):
             raise RuntimeError(f"Unknown requested tiles: {sorted(names - set(viewer.packages))}")
         print(f"GTA4_WORLD_PREPARED tiles={len(names)}")
