@@ -193,7 +193,8 @@ def bind_pilot_vertex_alpha(mesh, expected):
         texture = graph.get_material_instance_texture_parameter_value(instance, "BaseColorTexture")
         if texture is None:
             raise RuntimeError(f"Missing base texture for vertex-alpha material {name}")
-        graph.set_material_instance_parent(instance, art_preview_material(texture, "blend"))
+        # The exporter writes gta4VertexAlpha only for surface decals.
+        graph.set_material_instance_parent(instance, art_preview_material(texture, "decal"))
         graph.set_material_instance_texture_parameter_value(instance, "BaseColorTexture", texture)
         graph.update_material_instance(instance)
         if not ue.EditorAssetLibrary.save_loaded_asset(instance):
@@ -263,6 +264,10 @@ def prepare_mesh(tile):
             print(f"GTA4_DETAIL_REUSED_TEXTURES {name} count={len(shared_textures)}")
     graph = ue.MaterialEditingLibrary
     parents = {}
+    legacy_map = source.parent.parent / "LegacySurfaceDecals.json"
+    legacy_decals = set()
+    if legacy_map.is_file():
+        legacy_decals.update(json.loads(legacy_map.read_text(encoding="utf-8")).get(name, []))
     fallback = None
     bound_alpha = {}
     bound_mapped = set()
@@ -286,9 +291,13 @@ def prepare_mesh(tile):
                 continue
             suffix = texture.get_name().casefold().rsplit("_", 1)[-1]
             mode = suffix if suffix in ("mask", "blend") else "opaque"
-            if mode not in parents:
-                parents[mode] = art_preview_material(texture, mode)
-            graph.set_material_instance_parent(instance, parents[mode])
+            # Preserve the GLB alpha contract for validation. Only the UE
+            # lighting path changes for surface overlays.
+            is_decal = slot_name.endswith("_decal_blend") or slot_name in legacy_decals
+            parent_mode = "decal" if mode == "blend" and is_decal else mode
+            if parent_mode not in parents:
+                parents[parent_mode] = art_preview_material(texture, parent_mode)
+            graph.set_material_instance_parent(instance, parents[parent_mode])
             graph.set_material_instance_texture_parameter_value(instance, "BaseColorTexture", texture)
             graph.update_material_instance(instance)
             if mode != "opaque":

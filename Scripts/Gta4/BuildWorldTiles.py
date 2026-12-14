@@ -194,11 +194,15 @@ def cell_geometry(name, records, origin, sources, max_texture_size, errors, mate
             candidates = shader["textures"]
             texture = textures.get(candidates[0].casefold()) if candidates else None
             mode = surface_mode(shader)
+            # A single diffuse texture can be shared by a surface overlay and
+            # real transparency. Keep their materials distinct through GLB import.
+            decal = mode == "blend" and "decal" in shader.get("preset", "").casefold()
             key = None
             if texture:
                 digest = texture_digest(texture["type"], texture["width"], texture["height"], texture["bytes"])
-                key = (digest, mode)
-                alias = f"T_{digest}" + (f"_{mode}" if mode != "opaque" else "")
+                variant = "decal_blend" if decal else mode
+                key = (digest, variant)
+                alias = f"T_{digest}" + (f"_{variant}" if mode != "opaque" else "")
                 if key not in texture_variants:
                     texture_variants[key] = dict(texture, name=alias, alpha=mode != "opaque")
                 counts["texturedParts"] += 1
@@ -237,7 +241,6 @@ def cell_geometry(name, records, origin, sources, max_texture_size, errors, mate
                 diffuse_name = candidates[0].casefold()
                 if "asphalt" in diffuse_name or re.search(r"(?:^|_)road(?:\d|_|$)", diffuse_name):
                     materials[batch["material"]]["weatherSurface"] = "asphalt"
-            decal = texture and mode == "blend" and "decal" in shader.get("preset", "").casefold()
             offset = len(batch["vertices"])
             for vertex in mesh["vertices"]:
                 position = rotate(vertex["position"], rotation)
@@ -283,7 +286,7 @@ def main():
         if receipt.is_file():
             previous = json.loads(receipt.read_text(encoding="utf-8"))
             tile = previous["tile"]
-            if (tile["records"] == len(placements) and tile["origin"] == list(origin)
+            if (tile.get("separateSurfaceDecals") and tile["records"] == len(placements) and tile["origin"] == list(origin)
                     and (not args.detail or tile.get("materialMaps") is True)
                     and tile.get("autoPbrAssociationsSha256") == autopbr_hash
                     and tile.get("interiorChecksum") == interior_checksum
@@ -301,7 +304,7 @@ def main():
             temporary.replace(args.output / filename)
         else:
             filename = None
-        tile = {"name": name, "file": filename, "origin": origin,
+        tile = {"name": name, "file": filename, "origin": origin, "separateSurfaceDecals": True,
                 "cell": [x, y], "records": len(placements), "coverage": dict(counts)}
         if args.detail:
             tile["materialMaps"] = True

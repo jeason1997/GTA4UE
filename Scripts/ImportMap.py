@@ -74,6 +74,7 @@ def material(color):
 def art_preview_material(texture, mode="opaque"):
     folder = "/Game/Gta4Source"
     name = {"opaque": "M_Gta4Preview", "mask": "M_Gta4MaskedPreview",
+            "decal": "M_Gta4SurfaceGrime",
             "blend": "M_Gta4TranslucentVertexAlphaPreview"}[mode]
     path = f"{folder}/{name}"
     graph = ue.MaterialEditingLibrary
@@ -94,16 +95,22 @@ def art_preview_material(texture, mode="opaque"):
         asset.set_editor_property("blend_mode", ue.BlendMode.BLEND_MASKED)
         asset.set_editor_property("two_sided", True)
         graph.connect_material_property(base_color, "A", ue.MaterialProperty.MP_OPACITY_MASK)
-    elif mode == "blend":
-        asset.set_editor_property("blend_mode", ue.BlendMode.BLEND_TRANSLUCENT)
+    elif mode in ("blend", "decal"):
+        # Surface grime must receive the same deferred shadows as its substrate.
+        masked = mode == "decal"
+        asset.set_editor_property("blend_mode", ue.BlendMode.BLEND_MASKED if masked else ue.BlendMode.BLEND_TRANSLUCENT)
         asset.set_editor_property("two_sided", True)
         vertex_color = graph.create_material_expression(asset, ue.MaterialExpressionVertexColor, -320, -160)
         opacity = graph.create_material_expression(asset, ue.MaterialExpressionMultiply, -100, 0)
         graph.connect_material_expressions(base_color, "A", opacity, "A")
         graph.connect_material_expressions(vertex_color, "A", opacity, "B")
-        graph.connect_material_property(opacity, "", ue.MaterialProperty.MP_OPACITY)
-        asset.set_editor_property("translucency_lighting_mode",
-                                  ue.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
+        if masked:
+            asset.set_editor_property("dither_opacity_mask", True)
+            graph.connect_material_property(opacity, "", ue.MaterialProperty.MP_OPACITY_MASK)
+        else:
+            graph.connect_material_property(opacity, "", ue.MaterialProperty.MP_OPACITY)
+            asset.set_editor_property("translucency_lighting_mode",
+                                      ue.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
     roughness = graph.create_material_expression(asset, ue.MaterialExpressionConstant, -320, 200)
     roughness.set_editor_property("r", 0.84)
     graph.connect_material_property(roughness, "", ue.MaterialProperty.MP_ROUGHNESS)
