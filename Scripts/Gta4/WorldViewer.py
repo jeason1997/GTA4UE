@@ -269,6 +269,10 @@ def prepare_mesh(tile):
     graph = ue.MaterialEditingLibrary
     parents = {}
     legacy_map = source.parent.parent / "LegacySurfaceDecals.json"
+    foliage_map = source.parent.parent / "LegacyFoliage.json"
+    legacy_foliage = set()
+    if foliage_map.is_file():
+        legacy_foliage.update(json.loads(foliage_map.read_text(encoding="utf-8")).get(name, []))
     legacy_decals = set()
     if legacy_map.is_file():
         legacy_decals.update(json.loads(legacy_map.read_text(encoding="utf-8")).get(name, []))
@@ -299,6 +303,8 @@ def prepare_mesh(tile):
             # lighting path changes for surface overlays.
             is_decal = slot_name.endswith("_decal_blend") or slot_name in legacy_decals
             parent_mode = "decal" if mode == "blend" and is_decal else mode
+            if mode == "mask" and (slot_name.endswith("_foliage_mask") or slot_name in legacy_foliage):
+                parent_mode = "foliage"
             if parent_mode not in parents:
                 parents[parent_mode] = art_preview_material(texture, parent_mode)
             graph.set_material_instance_parent(instance, parents[parent_mode])
@@ -806,7 +812,7 @@ def capture(camera, target, output, mode="default", quality=False):
         try:
             ue.get_default_object(automation).call_method("FinishLoadingBeforeScreenshot")
         except (AttributeError, TypeError, RuntimeError):
-            for name in ("M_Gta4Preview", "M_Gta4MaskedPreview", "M_Gta4TranslucentPreview"):
+            for name in ("M_Gta4Preview", "M_Gta4MaskedPreview", "M_Gta4Foliage", "M_Gta4TranslucentPreview"):
                 material_path = f"/Game/Gta4Source/{name}"
                 if ue.EditorAssetLibrary.does_asset_exist(material_path):
                     ue.MaterialEditingLibrary.get_statistics(ue.load_asset(material_path))
@@ -901,7 +907,7 @@ def save_jersey_catalog(viewer, position):
         link.set_editor_property("anchor", ue_location((road_x, road_y, 0)))
         links.append(link)
 
-    for name in ("M_Gta4Preview", "M_Gta4MaskedPreview", "M_Gta4TranslucentVertexAlphaPreview", "M_Gta4SurfaceGrime"):
+    for name in ("M_Gta4Preview", "M_Gta4MaskedPreview", "M_Gta4Foliage", "M_Gta4TranslucentVertexAlphaPreview", "M_Gta4SurfaceGrime"):
         package = f"/Game/Gta4Source/{name}"
         if ue.EditorAssetLibrary.does_asset_exist(package):
             configure_preview_nanite(ue.load_asset(package))

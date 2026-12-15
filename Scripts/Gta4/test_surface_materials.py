@@ -15,7 +15,7 @@ class SurfaceMaterials(unittest.TestCase):
         class Sources:
             def model(self, *_):
                 vertex = dict(position=(0, 0, 0), normal=(0, 0, 1), uv=(0, 0), decal_alpha=72)
-                presets = ["gta_decal_glue", "gta_alpha", "gta_decal", "gta_alphatest", "gta_default"]
+                presets = ["gta_decal_glue", "gta_alpha", "gta_decal", "gta_alphatest", "gta_default", "gta_trees"]
                 meshes = [dict(material=i, vertices=[vertex] * 3, indices=[0, 1, 2]) for i in range(len(presets))]
                 shaders = [dict(preset=p + ".sps", textures=["shared"]) for p in presets]
                 return meshes, shaders, [], ""
@@ -25,9 +25,11 @@ class SurfaceMaterials(unittest.TestCase):
 
         record = dict(modelHash="test", rotation=(0, 0, 0, 1), position=(0, 0, 0))
         raw, _ = cell_geometry("test", [(record, "")], (0, 0, 0), Sources(), 512, Counter())
-        self.assertEqual(len(raw["textures"]), 4)
+        self.assertEqual(len(raw["textures"]), 5)
         materials = raw["materials"]
-        self.assertEqual([m["alphaMode"] for m in materials], ["BLEND", "BLEND", "MASK", "OPAQUE"])
+        self.assertEqual([m["alphaMode"] for m in materials], ["BLEND", "BLEND", "MASK", "OPAQUE", "MASK"])
+        self.assertTrue(materials[4]["textures"][0].endswith("_foliage_mask"))
+        self.assertNotEqual(materials[2]["textures"], materials[4]["textures"])
         self.assertTrue(materials[0]["textures"][0].endswith("_decal_blend"))
         self.assertNotEqual(materials[0]["textures"], materials[1]["textures"])
         self.assertEqual([v["decal_alpha"] for v in raw["meshes"][0]["vertices"]], [72] * 6)

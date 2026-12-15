@@ -6,16 +6,16 @@ from collections import defaultdict
 from pathlib import Path
 
 
-def classify(usage):
+def classify(usage, suffix="blend"):
     # Old GLBs merged by diffuse hash. Never turn a shared glass/decal slot into a mask.
-    return {tile: sorted("t_" + key + "_blend" for key, types in slots.items() if types == {True})
+    return {tile: sorted("t_" + key + "_" + suffix for key, types in slots.items() if types == {True})
             for tile, slots in usage.items()}
 
 
-def plan(game, world, index, assets):
+def plan(game, world, index, assets, *, foliage=False):
     import subprocess
     import sys
-    from BuildWorldTiles import Sources, groups_to_cells, surface_mode, texture_digest
+    from BuildWorldTiles import Sources, groups_to_cells, is_foliage, surface_mode, texture_digest
     from RebuildWorld import save
     if not assets.is_dir():
         raise FileNotFoundError("No existing UE tiles to migrate")
@@ -41,7 +41,7 @@ def plan(game, world, index, assets):
         textures = None
         for mesh in meshes:
             shader = shaders[mesh["material"]]
-            if not mesh["index_count"] or surface_mode(shader) != "blend" or not shader["textures"]:
+            if not mesh["index_count"] or surface_mode(shader) != ("mask" if foliage else "blend") or not shader["textures"]:
                 continue
             if textures is None:
                 textures = sources.textures(model, source, embedded)
@@ -49,7 +49,11 @@ def plan(game, world, index, assets):
             if texture:
                 key = texture_digest(texture["type"], texture["width"], texture["height"], texture["bytes"])
                 for name in names:
-                    usage[name][key].add("decal" in shader["preset"].casefold())
+                    usage[name][key].add(is_foliage(shader) if foliage else "decal" in shader["preset"].casefold())
+    if foliage:
+        save(world / "LegacyFoliage.json", classify(usage, "mask"))
+        print(f"Classified leaf slots by source shader, {unresolved} unresolved models")
+        return
     result = classify(usage)
     for folder in assets.glob("*_neutral_decal_material_pilot"):
         base = folder.name.removesuffix("_neutral_decal_material_pilot") + "_v3"

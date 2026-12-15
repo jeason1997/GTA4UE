@@ -153,6 +153,10 @@ def groups_to_cells(index, tile_size, detail):
     return cells
 
 
+def is_foliage(shader):
+    return Path(shader["preset"].casefold()).stem in {"gta_trees", "gta_foliage"}
+
+
 def surface_mode(shader):
     preset = Path(shader["preset"].casefold()).stem
     if any(token in preset for token in ("alphatest", "cutout", "foliage", "tree", "grass", "leaf")):
@@ -196,13 +200,12 @@ def cell_geometry(name, records, origin, sources, max_texture_size, errors, mate
             candidates = shader["textures"]
             texture = textures.get(candidates[0].casefold()) if candidates else None
             mode = surface_mode(shader)
-            # A single diffuse texture can be shared by a surface overlay and
-            # real transparency. Keep their materials distinct through GLB import.
+            # Separate shader families even when they share diffuse pixels.
             decal = mode == "blend" and "decal" in shader.get("preset", "").casefold()
             key = None
             if texture:
                 digest = texture_digest(texture["type"], texture["width"], texture["height"], texture["bytes"])
-                variant = "decal_blend" if decal else mode
+                variant = "foliage_mask" if is_foliage(shader) else ("decal_blend" if decal else mode)
                 key = (digest, variant)
                 alias = f"T_{digest}" + (f"_{variant}" if mode != "opaque" else "")
                 if key not in texture_variants:
@@ -292,7 +295,8 @@ def main():
                 tile = previous["tile"]
             except (ValueError, KeyError, TypeError):
                 tile = {}
-            if (tile.get("separateSurfaceDecals") and tile.get("records") == len(placements) and tile.get("origin") == list(origin)
+            if (tile.get("separateSurfaceDecals") and tile.get("separateFoliage")
+                    and tile.get("records") == len(placements) and tile.get("origin") == list(origin)
                     and (not args.source_revision or tile.get("sourceRevision") == args.source_revision)
                     and (not args.detail or tile.get("materialMaps") is True)
                     and tile.get("autoPbrAssociationsSha256") == autopbr_hash
@@ -313,7 +317,7 @@ def main():
         else:
             filename = None
         tile = {"name": name, "file": filename, "origin": origin, "separateSurfaceDecals": True,
-                "cell": [x, y], "records": len(placements), "coverage": dict(counts)}
+                "separateFoliage": True, "cell": [x, y], "records": len(placements), "coverage": dict(counts)}
         if args.detail:
             tile["materialMaps"] = True
         if filename:

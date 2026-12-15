@@ -71,16 +71,71 @@ def material(color):
     return asset
 
 
+FOLIAGE_WORLD_NORMAL = "return Parameters.TangentToWorld[2];"
+
+
+def configure_surface_normals(asset, foliage=False):
+    graph = ue.MaterialEditingLibrary
+    asset.set_editor_property("tangent_space_normal", False)
+    normal = graph.create_material_expression(asset, ue.MaterialExpressionCustom, -360, 440)
+    normal.set_editor_property("inputs", [])
+    normal.set_editor_property("output_type", ue.CustomMaterialOutputType.CMOT_FLOAT3)
+    # World-space foliage normals are already independent of card facing.
+    # MaterialTemplate only auto-flips tangent-space normals for foliage.
+    normal.set_editor_property("code", FOLIAGE_WORLD_NORMAL if foliage else """
+        float3 n = Parameters.TangentToWorld[2];
+        #if PIXELSHADER && !IS_NANITE_PASS
+        float3 p = Parameters.WorldPosition_CamRelative;
+        float3 g = cross(ddx(p), ddy(p));
+        float len2 = dot(g,g);
+        if (len2 > 1e-16) {
+            g *= rsqrt(len2);
+            if (dot(g, Parameters.CameraVector) < 0) g = -g;
+            // Keep smooth normals except where they run along or into the face.
+            n = lerp(g, n, smoothstep(0.25, 0.55, dot(n, g)));
+        }
+        #endif
+        return n;
+    """)
+    if not graph.connect_material_property(normal, "", ue.MaterialProperty.MP_NORMAL):
+        raise RuntimeError("Cannot bind world normal on " + asset.get_path_name())
+
+
+def configure_leaf_coverage(asset):
+    # UE temporal coverage is the analogue of the original stipple pass.
+    asset.set_editor_property("dither_opacity_mask", True)
+    asset.set_editor_property("opacity_mask_clip_value", 0.5)
+
+
 def art_preview_material(texture, mode="opaque"):
     folder = "/Game/Gta4Source"
     name = {"opaque": "M_Gta4Preview", "mask": "M_Gta4MaskedPreview",
-            "decal": "M_Gta4SurfaceGrime",
+            "decal": "M_Gta4SurfaceGrime", "foliage": "M_Gta4Foliage",
             "blend": "M_Gta4TranslucentVertexAlphaPreview"}[mode]
     path = f"{folder}/{name}"
     graph = ue.MaterialEditingLibrary
     if ue.EditorAssetLibrary.does_asset_exist(path):
         asset = ue.load_asset(path)
         configure_preview_nanite(asset)
+        if mode == "foliage":
+            old = graph.get_material_property_input_node(asset, ue.MaterialProperty.MP_NORMAL)
+            if (asset.get_editor_property("dither_opacity_mask")
+                    and not asset.get_editor_property("tangent_space_normal")
+                    and isinstance(old, ue.MaterialExpressionCustom)
+                    and old.get_editor_property("code").strip() == FOLIAGE_WORLD_NORMAL):
+                return asset
+            if old:
+                graph.delete_material_expression(asset, old)
+            configure_surface_normals(asset, foliage=True)
+            configure_leaf_coverage(asset)
+            graph.recompile_material(asset)
+            if not ue.EditorAssetLibrary.save_loaded_asset(asset):
+                raise RuntimeError(f"Could not upgrade leaf coverage on {path}")
+        if mode == "opaque" and not graph.get_material_property_input_node(asset, ue.MaterialProperty.MP_NORMAL):
+            configure_surface_normals(asset)
+            graph.recompile_material(asset)
+            if not ue.EditorAssetLibrary.save_loaded_asset(asset):
+                raise RuntimeError(f"Could not upgrade surface normals on {path}")
         if mode == "blend":
             configure_translucent_preview_lighting(asset)
         return asset
@@ -91,7 +146,14 @@ def art_preview_material(texture, mode="opaque"):
     base_color.set_editor_property("parameter_name", "BaseColorTexture")
     base_color.set_editor_property("texture", texture)
     graph.connect_material_property(base_color, "RGB", ue.MaterialProperty.MP_BASE_COLOR)
-    if mode == "mask":
+    if mode == "opaque":
+        configure_surface_normals(asset)
+    if mode in ("mask", "foliage"):
+        if mode == "foliage":
+            asset.set_editor_property("shading_model", ue.MaterialShadingModel.MSM_TWO_SIDED_FOLIAGE)
+            graph.connect_material_property(base_color, "RGB", ue.MaterialProperty.MP_SUBSURFACE_COLOR)
+            configure_surface_normals(asset, foliage=True)
+            configure_leaf_coverage(asset)
         asset.set_editor_property("blend_mode", ue.BlendMode.BLEND_MASKED)
         asset.set_editor_property("two_sided", True)
         graph.connect_material_property(base_color, "A", ue.MaterialProperty.MP_OPACITY_MASK)

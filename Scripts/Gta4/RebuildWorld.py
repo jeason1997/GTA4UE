@@ -3,6 +3,8 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
+import tempfile
 import struct
 import subprocess
 import sys
@@ -53,10 +55,31 @@ def revision(game):
 
 def build_plugin(engine):
     build = engine / "Engine/Build/BatchFiles/Build.bat"
-    subprocess.run([str(build), "UnrealEditor", "Win64", "Development", f"-Project={PROJECT}",
-                    f"-Module={MODULE}", "-NoHotReload"], check=True, cwd=ROOT)
-    # A module-only UBT build links the DLL but does not publish the target manifest.
     dll = f"UnrealEditor-{MODULE}.dll"
+
+    def compile_viewer(project):
+        subprocess.run([str(build), "UnrealEditor", "Win64", "Development", f"-Project={project}",
+                        f"-Module={MODULE}", "-NoHotReloadFromIDE", "-MaxParallelActions=4"], check=True, cwd=ROOT)
+
+    if (ROOT / "Plugins/NVIDIA").exists() and (engine / "Engine/Plugins/Runtime/Nvidia/StreamlineDeepDVC").exists():
+        # NvRTX's engine plugins cannot depend on the project's duplicate NVIDIA modules.
+        # Build only the viewer in isolation. Its NVIDIA integration uses reflection.
+        with tempfile.TemporaryDirectory(dir=ROOT / "Saved") as folder:
+            project = Path(folder) / PROJECT.name
+            plugin = project.parent / "Plugins" / MODULE
+            plugin.mkdir(parents=True)
+            shutil.copy2(PROJECT, project)
+            shutil.copy2(ROOT / "Plugins" / MODULE / (MODULE + ".uplugin"), plugin)
+            shutil.copytree(ROOT / "Plugins" / MODULE / "Source", plugin / "Source")
+            compile_viewer(project)
+            BIN.mkdir(parents=True, exist_ok=True)
+            for binary in (dll, Path(dll).with_suffix(".pdb").name):
+                source = plugin / "Binaries/Win64" / binary
+                if binary == dll or source.exists():
+                    shutil.copy2(source, BIN / binary)
+    else:
+        compile_viewer(PROJECT)
+    # Module-only builds do not publish the target manifest.
     if not (BIN / dll).is_file():
         raise FileNotFoundError(BIN / dll)
     build_id = read(engine / "Engine/Binaries/Win64/UnrealEditor.modules")["BuildId"]
@@ -179,7 +202,9 @@ def main():
     parser.add_argument("--game", type=Path, required=True)
     parser.add_argument("--sample", action="store_true", help="Only Jersey and Funland in a separate clean checkout")
     parser.add_argument("--check", action="store_true", help="Read-only integrity check")
-    parser.add_argument("--migrate", action="store_true", help="Rebind unambiguous decals in older caches")
+    migration = parser.add_mutually_exclusive_group()
+    migration.add_argument("--migrate-foliage", action="store_true", help="Upgrade cached foliage materials and opaque normals")
+    migration.add_argument("--migrate", action="store_true", help="Rebind unambiguous decals in older caches")
     parser.add_argument("--test-rt", action="store_true", help="Run the offscreen NvRTX flight test after rebuilding")
     args = parser.parse_args()
     engine, game = args.engine.resolve(), args.game.resolve()
@@ -189,23 +214,27 @@ def main():
             raise FileNotFoundError(file)
     if args.check and args.test_rt:
         parser.error("--check is read-only; run --test-rt separately")
-    if args.migrate and (args.check or args.sample or args.test_rt):
+    migrating = args.migrate or args.migrate_foliage
+    if migrating and (args.check or args.sample or args.test_rt):
         parser.error("--migrate must run separately")
     if args.sample and not (WORLD / "sample.flag").exists() and (WORLD.exists() or ASSETS.exists()):
         parser.error("--sample requires a clean checkout")
-    if not args.sample and (WORLD / "sample.flag").exists() and not args.migrate:
+    if not args.sample and (WORLD / "sample.flag").exists() and not migrating:
         parser.error("This is a sample checkout. Use --sample or a separate full checkout.")
     if not args.check:
-        if not args.migrate and (WORLD / "HoldBatchImport").exists():
+        if not migrating and (WORLD / "HoldBatchImport").exists():
             raise RuntimeError("Existing HoldBatchImport. Use a clean checkout for the full rebuild.")
         import msvcrt
         (ROOT / "Saved").mkdir(exist_ok=True)
         lock = (ROOT / "Saved/MapImport.lock").open("a+b")
         msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
         build_plugin(engine)
-        if args.migrate:
+        if migrating:
             from MigrateSurfaceDecals import plan
-            plan(game, WORLD, WORLD / "MigrationIndex.json", ASSETS)
+            plan(game, WORLD, WORLD / "MigrationIndex.json", ASSETS, foliage=args.migrate_foliage)
+            if args.migrate_foliage:
+                editor(engine, game, "Foliage", "GTA4_FOLIAGE_MIGRATED", "MigrateFoliage.py")
+                return
             editor(engine, game, "Migrate", "GTA4_DECALS_MIGRATED", "MigrateSurfaceDecals.py")
             return
         WORLD.mkdir(parents=True, exist_ok=True)

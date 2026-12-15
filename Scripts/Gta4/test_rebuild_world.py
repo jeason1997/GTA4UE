@@ -16,6 +16,11 @@ class RebuildTests(unittest.TestCase):
                  "b": {"shared": {False}}}
         self.assertEqual(classify(usage), {"a": ["t_shared_blend"], "b": []})
 
+    def test_tree_and_fence_sharing_a_mask_stay_separate(self):
+        usage = {"a": {"tree": {True}, "fence": {False}, "mixed": {True, False}},
+                 "b": {"tree": {False}}}
+        self.assertEqual(classify(usage, "mask"), {"a": ["t_tree_mask"], "b": []})
+
     def test_receipts_detect_stale_inputs_and_same_length_corruption(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
